@@ -68,7 +68,7 @@ export interface Limits {
 }
 
 /** open: waiting for a plan · planned: a plan was accepted · escalated: the CEO must step in. */
-export type GoalStatus = 'open' | 'planned' | 'escalated';
+export type GoalStatus = 'open' | 'planned' | 'done' | 'escalated';
 
 export interface Goal {
   id: string;
@@ -141,6 +141,14 @@ export interface Task {
   submissions: number;
   /** Times this submission's files changed during review and were checked again. */
   checkResets: number;
+  /** Workspace files the task reads, from the plan (normalised paths). */
+  inputs: string[];
+  /** Workspace files the task must produce, from the plan; every submission includes them. */
+  outputs: string[];
+  /** The action the plan says this task must propose, and whether it needs the CEO's approval. Null: none declared. */
+  plannedAction: { tool: string; needsApproval: boolean } | null;
+  /** Its final action reached the CEO (approval.requested). */
+  approvalRequested: boolean;
 }
 
 /** Every state change is one of these, appended to the event log. */

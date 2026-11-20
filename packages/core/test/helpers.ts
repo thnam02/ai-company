@@ -63,7 +63,9 @@ export const allMet = (criteria: string[]) => criteria.map((criterion) => ({ cri
 /** Goal + one-task plan, already started. */
 export function startedTask(engine: WorkflowEngine, overrides: Partial<PlanTask> = {}, budget = 100_000) {
   const goal = must(engine.createGoal('Launch a landing page', budget));
-  const [t] = must(engine.submitPlan(goal.id, 'ava', [task(overrides)]));
+  // A task that sends email declares it as its finalAction (the task contract), unless the test says otherwise.
+  const contract = overrides.requiredTools?.includes('email.send') && !('finalAction' in overrides) ? { finalAction: { tool: 'email.send' } } : {};
+  const [t] = must(engine.submitPlan(goal.id, 'ava', [task({ ...contract, ...overrides })]));
   must(engine.start(t.id, t.ownerId));
   return { goal, task: engine.getTask(t.id)! };
 }

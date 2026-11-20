@@ -10,12 +10,82 @@ export interface PlanTask {
   requiredTools: string[];
   dependsOn?: string[];
   costEstimateTokens: number;
+  /** Workspace files the task reads: files that exist, or other tasks' outputs (which become dependencies). */
+  inputs?: string[];
+  /** Workspace files the task must produce; the automated checks confirm they exist. */
+  outputs?: string[];
+  /** The action the task must propose for approval, or null for none. Required for a tool that needs approval. */
+  finalAction?: { tool: string } | null;
 }
 
 export interface PlanContext {
   goal: Goal;
   agents: ReadonlyMap<string, AgentProfile>;
   policy: PolicyEngine;
+  /** Path keys (`pathKey`) of the plan's inputs that exist in the workspace. The server looks; the engine does no I/O. */
+  existingFiles?: ReadonlySet<string>;
+  /** Why a declared output cannot be produced (in the outbox, a folder, ...), by path key. The server looks. */
+  outputProblems?: ReadonlyMap<string, string>;
+}
+
+export const MAX_PLAN_PATHS = 20;
+const PATH_HINT = 'paths are relative to the workspace (notes/idea.md, not workspace/notes/idea.md, /abs or ../up)';
+
+/**
+ * A workspace-relative path in one form ("notes/idea.md"), or null if it is
+ * not one: absolute, leading outside, empty or the whole workspace.
+ */
+export function normalizePath(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const s = raw.trim().replace(/\\/g, '/');
+  if (!s || s.length > 300 || /[\u0000-\u001f\u007f]/.test(s) || s.startsWith('/') || /^[a-z]:/i.test(s)) return null;
+  const parts = s.split('/').filter((p) => p !== '' && p !== '.');
+  if (!parts.length || parts.includes('..')) return null;
+  return parts.join('/');
+}
+
+/**
+ * The form two paths are compared in: the workspace may be on a file system
+ * that ignores case and Unicode normalisation (macOS), so "BRIEF.md" and
+ * "brief.md" are the same file. Being stricter on other systems is safe.
+ */
+export function pathKey(raw: unknown): string | null {
+  const p = normalizePath(raw);
+  return p === null ? null : p.normalize('NFC').toLowerCase();
+}
+
+const pathKeys = (raw: unknown): string[] => (Array.isArray(raw) ? raw.map(pathKey).filter((p): p is string => p !== null) : []);
+const isTask = (t: unknown): t is PlanTask => !!t && typeof t === 'object' && !Array.isArray(t);
+const clip = (p: unknown) => {
+  const s = String(p).replace(/[\u0000-\u001f\u007f]/g, ' ');
+  return s.length > 80 ? `${s.slice(0, 80)}…` : s;
+};
+
+/**
+ * Dependencies the plan left out: a task that reads another task's output
+ * must wait for it. Returns the plan with them added, and what was added.
+ */
+export function inferDependencies(plan: readonly PlanTask[]): { plan: PlanTask[]; added: { key: string; dependsOn: string; input: string }[] } {
+  const producer = new Map<string, string>();
+  for (const t of plan) if (isTask(t)) for (const out of pathKeys(t.outputs)) if (!producer.has(out)) producer.set(out, t.key);
+  const added: { key: string; dependsOn: string; input: string }[] = [];
+  const full = plan.map((t) => {
+    // A malformed dependency list is left for validatePlan to reject.
+    if (!isTask(t) || (t.dependsOn !== undefined && !Array.isArray(t.dependsOn)) || !Array.isArray(t.inputs)) return t;
+    const deps = [...(t.dependsOn ?? [])];
+    const mine: typeof added = [];
+    for (const raw of t.inputs) {
+      const from = producer.get(pathKey(raw) ?? '');
+      if (from !== undefined && from !== t.key && !deps.includes(from)) {
+        deps.push(from);
+        mine.push({ key: t.key, dependsOn: from, input: normalizePath(raw)! });
+      }
+    }
+    if (!mine.length) return t;
+    added.push(...mine);
+    return { ...t, dependsOn: deps };
+  });
+  return { plan: full, added };
 }
 
 /**
@@ -25,6 +95,20 @@ export interface PlanContext {
 export function validatePlan(plan: readonly PlanTask[], ctx: PlanContext): string[] {
   const errors: string[] = [];
   if (!Array.isArray(plan) || plan.length === 0) return ['plan has no tasks'];
+
+  // Shape first: a model can send anything, and the checks below assume lists and strings.
+  const shape: string[] = [];
+  plan.forEach((t, i) => {
+    if (!isTask(t)) return void shape.push(`task ${i + 1} is not an object`);
+    const label = typeof t.key === 'string' && t.key ? `task "${clip(t.key)}"` : `task ${i + 1}`;
+    if (typeof t.key !== 'string') shape.push(`${label} needs a string key`);
+    for (const f of ['title', 'ownerId'] as const) if (typeof t[f] !== 'string') shape.push(`${label} ${f} must be a string`);
+    for (const f of ['acceptanceCriteria', 'requiredTools'] as const) if (!Array.isArray(t[f])) shape.push(`${label} ${f} must be a list`);
+    for (const f of ['dependsOn', 'inputs', 'outputs'] as const) if (t[f] !== undefined && !Array.isArray(t[f])) shape.push(`${label} ${f} must be a list`);
+    if (Array.isArray(t.requiredTools) && t.requiredTools.some((x: unknown) => typeof x !== 'string')) shape.push(`${label} requiredTools must be tool names`);
+    if (Array.isArray(t.dependsOn) && t.dependsOn.some((x: unknown) => typeof x !== 'string')) shape.push(`${label} dependsOn must be task keys`);
+  });
+  if (shape.length) return shape;
 
   const keys = new Set<string>();
   for (const t of plan) {
@@ -60,6 +144,54 @@ export function validatePlan(plan: readonly PlanTask[], ctx: PlanContext): strin
       for (const tool of t.requiredTools ?? []) {
         if (!ctx.policy.hasTool(tool)) errors.push(`${label} requires unknown tool "${tool}"`);
         else if (!owner.tools.includes(tool)) errors.push(`${label} owner ${owner.name} lacks tool "${tool}"`);
+      }
+      // The task contract: an action that needs the CEO's approval is the task's declared finalAction.
+      const needsApproval = (t.requiredTools ?? []).filter((tool: string) => ctx.policy.hasTool(tool) && ctx.policy.check(owner, tool).kind === 'needs_approval');
+      if (needsApproval.length > 1) errors.push(`${label} requires more than one tool that needs approval (${needsApproval.join(', ')}); make one task per action`);
+      else if (needsApproval.length === 1 && t.finalAction?.tool !== needsApproval[0]) {
+        errors.push(`${label} requires "${needsApproval[0]}", which needs the CEO's approval: declare it as the task's finalAction ({"tool": "${needsApproval[0]}"})`);
+      }
+      // Only an action that waits for approval can be a finalAction: the worker calls the others itself.
+      const fa = t.finalAction?.tool;
+      if (typeof fa === 'string' && ctx.policy.hasTool(fa) && owner.tools.includes(fa) && ctx.policy.check(owner, fa).kind === 'allow') {
+        errors.push(`${label} finalAction "${fa}" does not need the CEO's approval: the worker calls it during the task, so set finalAction to null`);
+      }
+    }
+    if (t.finalAction !== undefined && t.finalAction !== null) {
+      if (typeof t.finalAction !== 'object' || typeof t.finalAction.tool !== 'string') errors.push(`${label} finalAction must be {"tool": "<tool>"} or null`);
+      else if (!(t.requiredTools ?? []).includes(t.finalAction.tool)) errors.push(`${label} finalAction "${t.finalAction.tool}" is not in its requiredTools`);
+    }
+    for (const field of ['inputs', 'outputs'] as const) {
+      const list = t[field];
+      if (list === undefined) continue;
+      if (!Array.isArray(list) || list.length > MAX_PLAN_PATHS) {
+        errors.push(`${label} ${field} must be a list of up to ${MAX_PLAN_PATHS} workspace paths`);
+        continue;
+      }
+      for (const p of list) if (normalizePath(p) === null) errors.push(`${label} has an invalid ${field.slice(0, -1)} "${clip(p)}": ${PATH_HINT}`);
+    }
+    for (const p of Array.isArray(t.outputs) ? t.outputs : []) {
+      const problem = ctx.outputProblems?.get(pathKey(p) ?? '');
+      if (problem) errors.push(`${label} output "${clip(p)}": ${problem}`);
+    }
+  }
+
+  // Each output has one producer, so a read of it knows which task to wait for.
+  const producer = new Map<string, string>();
+  for (const t of plan) {
+    for (const out of new Set(pathKeys(t.outputs))) {
+      const other = producer.get(out);
+      if (other !== undefined) errors.push(`output "${out}" is declared by both task "${other}" and task "${t.key}"`);
+      else producer.set(out, t.key);
+    }
+  }
+  for (const t of plan) {
+    for (const raw of Array.isArray(t.inputs) ? t.inputs : []) {
+      const input = pathKey(raw);
+      if (input === null) continue;
+      const from = producer.get(input);
+      if ((from === undefined || from === t.key) && !ctx.existingFiles?.has(input)) {
+        errors.push(`task "${t.key}" reads "${normalizePath(raw)}", which is neither a file in the workspace nor another task's output (${PATH_HINT})`);
       }
     }
   }

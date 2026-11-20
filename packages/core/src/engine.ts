@@ -18,7 +18,7 @@ import { fail, ok } from './types.ts';
 import { canTransition, isTerminal } from './state-machine.ts';
 import type { PolicyEngine } from './policy.ts';
 import { InMemoryEventStore, type EventStore } from './event-log.ts';
-import { validatePlan, type PlanTask } from './plan.ts';
+import { inferDependencies, normalizePath, pathKey, validatePlan, type PlanTask } from './plan.ts';
 
 export const DEFAULT_LIMITS: Limits = {
   maxSteps: 30,
@@ -206,10 +206,10 @@ export class WorkflowEngine {
    * with none recorded. `submission` goes back with the results, so they are
    * never taken for a later submission. Copies, safe to read after an await.
    */
-  awaitingChecks(): { taskId: string; submission: number; artifacts: string[]; finalAction: ProposedAction | null }[] {
+  awaitingChecks(): { taskId: string; submission: number; artifacts: string[]; outputs: string[]; finalAction: ProposedAction | null }[] {
     return [...this.tasks.values()]
       .filter((t) => t.state === 'review' && !t.checkResults)
-      .map((t) => ({ taskId: t.id, submission: t.submissions, artifacts: [...t.artifacts], finalAction: structuredClone(toAction(t.finalAction)) }));
+      .map((t) => ({ taskId: t.id, submission: t.submissions, artifacts: [...t.artifacts], outputs: [...t.outputs], finalAction: structuredClone(toAction(t.finalAction)) }));
   }
 
   /** The files a task's passed checks read, with their sha256, while it waits for review. */
@@ -313,7 +313,12 @@ export class WorkflowEngine {
    * Gate 1. The orchestrator proposes a plan; the engine validates it or
    * rejects it with reasons. After `maxReplans` re-plans the goal escalates.
    */
-  submitPlan(goalId: string, orchestratorId: string, plan: PlanTask[]): Result<Task[]> {
+  /**
+   * Gate 1. `existingFiles`: which of the plan's inputs exist in the workspace
+   * (the server looks; the engine does no I/O). A task that reads another
+   * task's output is made to depend on it (`plan.dependency_added`).
+   */
+  submitPlan(goalId: string, orchestratorId: string, plan: PlanTask[], context: { existingFiles?: Iterable<string>; outputProblems?: Iterable<[string, string]> } = {}): Result<Task[]> {
     const goal = this.goals.get(goalId);
     if (!goal) return fail(`unknown goal "${goalId}"`);
     const orchestrator = this.agents.get(orchestratorId);
@@ -322,7 +327,11 @@ export class WorkflowEngine {
     if (orchestrator.paused || orchestrator.benched) return fail(`${orchestrator.name} is ${orchestrator.benched ? 'benched' : 'paused'}`);
     if (goal.status !== 'open') return fail(`goal is ${goal.status}, not open`);
 
-    const errors = validatePlan(plan, { goal, agents: this.agents, policy: this.policy });
+    const inferred = Array.isArray(plan) ? inferDependencies(plan) : { plan, added: [] };
+    plan = inferred.plan;
+    const existingFiles = new Set([...(context.existingFiles ?? [])].map(pathKey).filter((p): p is string => p !== null));
+    const outputProblems = new Map([...(context.outputProblems ?? [])].flatMap(([p, why]): [string, string][] => (pathKey(p) === null ? [] : [[pathKey(p)!, String(why)]])));
+    const errors = validatePlan(plan, { goal, agents: this.agents, policy: this.policy, existingFiles, outputProblems });
     if (errors.length) {
       this.emit('plan.rejected', { goalId, agentId: orchestratorId, data: { errors } });
       if (goal.planRejections > this.limits.maxReplans) {
@@ -332,6 +341,9 @@ export class WorkflowEngine {
     }
 
     const idFor = new Map(plan.map((p) => [p.key, this.newId()]));
+    const norm = (list: unknown) => [...new Set((Array.isArray(list) ? list : []).map(normalizePath).filter((x): x is string => x !== null))];
+    const plannedAction = (p: PlanTask) =>
+      p.finalAction ? { tool: p.finalAction.tool, needsApproval: this.policy.check(this.agents.get(p.ownerId)!, p.finalAction.tool).kind === 'needs_approval' } : null;
     const tasks: Task[] = plan.map((p) => ({
       id: idFor.get(p.key)!,
       goalId,
@@ -357,9 +369,16 @@ export class WorkflowEngine {
       checkedFiles: null,
       submissions: 0,
       checkResets: 0,
+      inputs: norm(p.inputs),
+      outputs: norm(p.outputs),
+      plannedAction: plannedAction(p),
+      approvalRequested: false,
     }));
 
     this.emit('plan.accepted', { goalId, agentId: orchestratorId, data: { tasks } });
+    for (const a of inferred.added) {
+      this.emit('plan.dependency_added', { goalId, taskId: idFor.get(a.key)!, data: { dependsOn: idFor.get(a.dependsOn)!, input: a.input } });
+    }
     for (const t of tasks) this.emit('task.assigned', { goalId, taskId: t.id, agentId: t.ownerId, data: { ownerId: t.ownerId } });
     return ok(tasks.map((t) => this.getTask(t.id)!));
   }
@@ -434,7 +453,11 @@ export class WorkflowEngine {
    * auto-approved tier 2) are allowed; higher tiers must be proposed as the
    * task's finalAction so they pass review and the approval gate.
    */
-  requestToolCall(taskId: string, agentId: string, call: ProposedAction): Result<ToolCallDecision> {
+  /**
+   * `reads`: the workspace paths the call would read (the gateway asks the
+   * tool). Another unfinished task's declared output may not be read yet.
+   */
+  requestToolCall(taskId: string, agentId: string, call: ProposedAction, reads: string[] = []): Result<ToolCallDecision> {
     const t = this.tasks.get(taskId);
     if (!t) return fail(`unknown task "${taskId}"`);
     if (this.companyPaused) return fail('company is paused');
@@ -458,6 +481,17 @@ export class WorkflowEngine {
       const reason = `${decision.reason}; propose it as the task's finalAction instead`;
       this.emit('tool.denied', { ...base, data: { tool: call.tool, reason } });
       return fail(reason);
+    }
+
+    for (const path of Array.isArray(reads) ? reads.map(normalizePath) : []) {
+      // Compared by key: on macOS "BRIEF.md" opens brief.md.
+      const key = pathKey(path);
+      const producer = key === null ? undefined : [...this.tasks.values()].find((o) => o.id !== t.id && !isTerminal(o.state) && o.outputs.some((out) => pathKey(out) === key));
+      if (producer) {
+        const reason = `"${path}" is the output of "${producer.title}", which is not done yet; it cannot be read until then`;
+        this.emit('tool.denied', { ...base, data: { tool: call.tool, reason } });
+        return fail(reason);
+      }
     }
 
     const signature = `${call.tool}:${JSON.stringify(call.input ?? null)}`;
@@ -519,6 +553,16 @@ export class WorkflowEngine {
       return fail(`artifacts must be up to ${MAX_ARTIFACTS} non-empty workspace paths`);
     }
 
+    // The task contract: the plan said which action this task must propose.
+    const planned = t.plannedAction;
+    if (planned && submission.finalAction?.tool !== planned.tool) {
+      const reason = submission.finalAction
+        ? `this task must propose ${planned.tool} as its finalAction, not ${submission.finalAction.tool}`
+        : `this task must propose a finalAction using ${planned.tool}: the plan made that action this task's job. Submit again with it`;
+      this.emit('task.contract_failed', { ...base, data: { reason } });
+      return fail(reason);
+    }
+
     let finalAction: FinalAction | null = null;
     if (submission.finalAction) {
       const fa = submission.finalAction;
@@ -528,10 +572,14 @@ export class WorkflowEngine {
       if (!t.requiredTools.includes(fa.tool)) return fail(`${fa.tool} is not in this task's requiredTools (${t.requiredTools.join(', ') || 'none'}); submit without a finalAction`);
       const decision = this.policy.check(this.agents.get(agentId)!, fa.tool);
       if (decision.kind === 'deny') return fail(decision.reason);
-      finalAction = { tool: fa.tool, input: fa.input, idempotencyKey: fa.idempotencyKey, needsApproval: decision.kind === 'needs_approval' };
+      // A planned action that needed approval when it was planned still does.
+      const needsApproval = decision.kind === 'needs_approval' || (planned?.tool === fa.tool && planned.needsApproval);
+      finalAction = { tool: fa.tool, input: fa.input, idempotencyKey: fa.idempotencyKey, needsApproval };
     }
 
-    this.emit('task.submitted', { ...base, data: { summary: submission.summary.trim(), artifacts: artifacts.map((a) => a.trim()), finalAction } });
+    // The declared outputs are part of every submission: checked, hashed and reviewed.
+    const all = [...new Set([...artifacts.map((a) => a.trim()), ...t.outputs])];
+    this.emit('task.submitted', { ...base, data: { summary: submission.summary.trim(), artifacts: all, finalAction } });
     return ok(t.state);
   }
 
@@ -626,6 +674,7 @@ export class WorkflowEngine {
       return ok({ state: t.state, execute: null });
     }
     this.emit('task.done', { goalId: t.goalId, taskId, agentId: t.ownerId, data: { summary: t.summary, release: !!t.finalAction, startTracked: true } });
+    this.settleGoal(t.goalId);
     return ok({ state: t.state, execute: toAction(t.finalAction) });
   }
 
@@ -661,6 +710,7 @@ export class WorkflowEngine {
     if (decision.approved) {
       this.emit('approval.granted', { ...base, data: { note: decision.note ?? '' } });
       this.emit('task.done', { ...base, data: { summary: t.summary, release: !!t.finalAction, startTracked: true } });
+      this.settleGoal(t.goalId);
       return ok({ state: t.state, execute: toAction(t.finalAction) });
     }
     if (!decision.note?.trim()) return fail('a rejection needs a note so the agent can revise');
@@ -697,6 +747,7 @@ export class WorkflowEngine {
     if (t.actionResult) return fail('action result already recorded');
     const data = { idempotencyKey, tool: t.finalAction.tool, detail: String(result.detail ?? ''), ...attemptsOf(result) };
     this.emit(result.ok ? 'action.executed' : 'action.failed', { goalId: t.goalId, taskId, agentId: t.ownerId, data });
+    this.settleGoal(t.goalId);
     return ok(true);
   }
 
@@ -719,6 +770,7 @@ export class WorkflowEngine {
 
     if (resolution.kind === 'cancel') {
       this.emit('task.cancelled', { ...base, data: { reason: 'cancelled after escalation' } });
+      this.settleGoal(t.goalId);
       return ok(t.state);
     }
     const ownerId = resolution.kind === 'reassign' ? resolution.ownerId : t.ownerId;
@@ -736,8 +788,36 @@ export class WorkflowEngine {
     if (!t) return fail(`unknown task "${taskId}"`);
     if (isTerminal(t.state)) return fail(`task is already ${t.state}`);
     this.emit('task.cancelled', { goalId: t.goalId, taskId, data: { reason } });
+    this.settleGoal(t.goalId);
     return ok(t.state);
   }
+
+  /**
+   * After a task finishes (done, cancelled) or its released action records a
+   * result: a planned goal whose tasks are all finished is closed. It is done
+   * only when every released action succeeded and every planned action that
+   * needed approval reached the CEO; otherwise it escalates. While a released
+   * action has no result yet, the goal waits.
+   */
+  private settleGoal(goalId: string): void {
+    const goal = this.goals.get(goalId);
+    if (!goal || goal.status !== 'planned') return;
+    const tasks = [...this.tasks.values()].filter((t) => t.goalId === goalId);
+    if (!tasks.length || !tasks.every((t) => t.state === 'done' || t.state === 'cancelled')) return;
+    const done = tasks.filter((t) => t.state === 'done');
+    if (done.some((t) => t.finalAction && !t.actionResult)) return;
+    const name = (t: Task, tool: string) => `${tool} for "${t.title}"`;
+    const escalate = (reason: string): void => {
+      this.emit('goal.escalated', { goalId, data: { reason } });
+    };
+    const failed = done.filter((t) => t.finalAction && t.actionResult && !t.actionResult.ok);
+    if (failed.length) return escalate(`released actions failed: ${failed.map((t) => name(t, t.finalAction!.tool)).join(', ')}`);
+    const skipped = done.filter((t) => t.plannedAction?.needsApproval && !t.approvalRequested);
+    if (skipped.length) return escalate(`planned actions never reached the CEO for approval: ${skipped.map((t) => name(t, t.plannedAction!.tool)).join(', ')}`);
+    if (!done.length) return escalate('every task was cancelled');
+    this.emit('goal.completed', { goalId, data: { tasks: done.length, cancelled: tasks.length - done.length } });
+  }
+
 
   /** Call on a timer. Escalates working tasks that went quiet or ran out of time. */
   checkStuck(): string[] {
@@ -874,6 +954,10 @@ export class WorkflowEngine {
           copy.checkedFiles ??= null;
           copy.submissions ??= 0;
           copy.checkResets ??= 0;
+          copy.inputs ??= [];
+          copy.outputs ??= [];
+          copy.plannedAction ??= null;
+          copy.approvalRequested ??= false;
           this.tasks.set(copy.id, copy);
         }
         const goal = this.goals.get(e.goalId!);
@@ -896,7 +980,7 @@ export class WorkflowEngine {
         this.move(t!, 'assigned');
         t!.ownerId = d.ownerId;
         if (d.reset) {
-          Object.assign(t!, { steps: 0, tokens: 0, startedAt: null, lastActivityAt: null, reviewAttempts: 0, summary: null, artifacts: [], finalAction: null, actionResult: null, escalationReason: null, checkResults: null, checkedFiles: null });
+          Object.assign(t!, { steps: 0, tokens: 0, startedAt: null, lastActivityAt: null, reviewAttempts: 0, summary: null, artifacts: [], finalAction: null, actionResult: null, escalationReason: null, checkResults: null, checkedFiles: null, approvalRequested: false });
           this.recentCalls.delete(t!.id);
         }
         break;
@@ -976,6 +1060,16 @@ export class WorkflowEngine {
         break;
       case 'approval.requested':
         this.move(t!, 'awaiting_approval');
+        t!.approvalRequested = true;
+        break;
+      case 'task.contract_failed':
+        touch();
+        break;
+      case 'plan.dependency_added':
+        // Informational: plan.accepted already carries the dependency.
+        break;
+      case 'goal.completed':
+        this.goals.get(e.goalId!)!.status = 'done';
         break;
       case 'approval.granted':
         break;
