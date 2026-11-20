@@ -116,6 +116,7 @@ export function workspaceTools(ws: Workspace): ToolExecutor[] {
       description: 'Read a text file in the workspace, or list the files in a folder ("." for everything).',
       parameters: { type: 'object', properties: { path: { type: 'string', description: 'Path relative to the workspace' } }, required: ['path'] },
       dedupesByKey: true,
+      reads: (input) => [ws.relative(ws.resolve(field(input, 'path')))],
       run: async (input) => ws.read(field(input, 'path')),
     },
     {

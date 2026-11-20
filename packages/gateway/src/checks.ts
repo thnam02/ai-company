@@ -25,8 +25,11 @@ export const DEFAULT_CHECK_SETTINGS: CheckSettings = {
 
 /** What a submission put forward: the files it produced and the action it proposes. */
 export interface Submitted {
+  /** Every file to check, the declared outputs included. */
   artifacts: string[];
   finalAction: { tool: string; input: unknown } | null;
+  /** The files the plan said this task must produce. */
+  outputs?: string[];
 }
 
 /** Files checked as content (documents). Code gets its own checks later (tests, lint, build). */
@@ -69,9 +72,17 @@ export function checkSubmission(
   const files = readArtifacts([...new Set(submitted.artifacts)], workspace);
   const hashes: Record<string, string> = {};
   for (const f of files) if (f.sha256) hashes[f.path] = f.sha256;
-  if (submitted.artifacts.length) {
-    const problems = files.filter((f) => f.problem).map((f) => `${f.path}: ${f.problem}`);
-    results.push(result('files.exist', problems, `${files.length} file(s) found`));
+  const declared = new Set(submitted.outputs ?? []);
+  const listed = files.filter((f) => !declared.has(f.path));
+  const promised = files.filter((f) => declared.has(f.path));
+  if (listed.length) {
+    const problems = listed.filter((f) => f.problem).map((f) => `${f.path}: ${f.problem}`);
+    results.push(result('files.exist', problems, `${listed.length} file(s) found`));
+  }
+  if (promised.length) {
+    // The plan said this task produces these files.
+    const problems = promised.filter((f) => f.problem).map((f) => `${f.path} (a declared output of this task): ${f.problem}`);
+    results.push(result('outputs.exist', problems, `${promised.length} declared output(s) found`));
   }
   const content = files.filter((f) => f.text !== undefined && CONTENT_EXTENSIONS.has(extname(f.path).toLowerCase()));
   if (content.length) {

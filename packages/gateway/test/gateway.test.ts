@@ -13,7 +13,7 @@ import { ToolInputError, ToolRegistry, TransientToolError, type ToolExecutor, ty
 /** The engine behind an async port, as the server's command queue gives it. */
 function enginePort(engine: WorkflowEngine): GatewayEnginePort {
   return {
-    requestToolCall: async (taskId, agentId, call) => engine.requestToolCall(taskId, agentId, call),
+    requestToolCall: async (taskId, agentId, call, reads) => engine.requestToolCall(taskId, agentId, call, reads),
     recordToolResult: async (taskId, key, result) => engine.recordToolResult(taskId, key, result),
     recordActionResult: async (taskId, key, result) => engine.recordActionResult(taskId, key, result),
     recordActionStarted: async (taskId, key) => engine.recordActionStarted(taskId, key),
@@ -67,6 +67,33 @@ function setup(executors: ToolExecutor[], options: Partial<GatewayOptions> = {})
 
 const types = (engine: WorkflowEngine) => engine.store.all().map((e) => e.type);
 const last = (engine: WorkflowEngine) => engine.store.all().at(-1)!;
+
+describe('tool gateway: declared reads', () => {
+  test("a tool that reads another task's unfinished output is refused before it runs; the refusal is recorded", async () => {
+    const read = fakeTool('repo.read', (input) => `contents of ${input.path}`, { reads: (input: any) => [input.path] });
+    const { engine, gateway } = setup([read.executor]);
+    const goal = must(engine.createGoal('Launch', 100_000));
+    const plan = [
+      { key: 'a', title: 'Write brief.md', acceptanceCriteria: ['c'], ownerId: 'kai', requiredTools: ['repo.read'], outputs: ['brief.md'], costEstimateTokens: 1_000 },
+      { key: 'b', title: 'Read notes', acceptanceCriteria: ['c'], ownerId: 'omar', requiredTools: ['repo.read'], costEstimateTokens: 1_000 },
+    ];
+    const [, other] = must(engine.submitPlan(goal.id, 'ava', plan));
+    must(engine.start(other.id, 'omar'));
+    const r = await gateway.call(other.id, 'omar', 'repo.read', { path: 'brief.md' });
+    assert.equal(r.ok, false);
+    assert.match((r as any).error, /"brief\.md" is the output of "Write brief\.md", which is not done yet/);
+    assert.equal(read.runs.length, 0, 'the tool never ran');
+    assert.equal(last(engine).type, 'tool.denied');
+    assert.deepEqual(await gateway.call(other.id, 'omar', 'repo.read', { path: 'notes.md' }), { ok: true, value: 'contents of notes.md' });
+  });
+
+  test('a tool whose reads() throws on bad input still asks the engine; the tool reports the bad input itself', async () => {
+    const read = fakeTool('repo.read', () => 'ok', { reads: () => { throw new Error('no path'); } });
+    const { engine, gateway } = setup([read.executor]);
+    const { task } = startedTask(engine);
+    assert.deepEqual(await gateway.call(task.id, 'kai', 'repo.read', {}), { ok: true, value: 'ok' });
+  });
+});
 
 describe('tool gateway: work-time calls', () => {
   test('a call runs only after the engine allows it, with a key the gateway made, and its result is recorded', async () => {
@@ -232,7 +259,7 @@ describe('tool gateway: automated checks (gate 3)', () => {
 
     submit();
     await gateway.runPendingChecks();
-    assert.deepEqual(seen, [{ artifacts: ['brief.md'], finalAction: null }]);
+    assert.deepEqual(seen, [{ artifacts: ['brief.md'], outputs: [], finalAction: null }]);
     assert.equal(engine.getTask(task.id)!.state, 'working');
     assert.match(engine.getTask(task.id)!.lastFeedback!, /files\.exist: brief\.md: does not exist/);
 
@@ -370,7 +397,8 @@ describe('tool gateway: final actions and the outbox', () => {
     await Promise.all([gateway.release(task.id, action), gateway.release(task.id, action)]);
     assert.deepEqual(mail.runs, [{ input: action.input, key: 'mail-1' }]);
     assert.deepEqual(engine.getTask(task.id)!.actionResult, { ok: true, detail: 'sent', attempts: 1 });
-    assert.equal(last(engine).type, 'action.executed');
+    // The result closes the goal: it was waiting for the email to go out.
+    assert.deepEqual(engine.store.all().slice(-2).map((e) => e.type), ['action.executed', 'goal.completed']);
   });
 
   test('a released action gets the same timeouts and transient retries', async () => {
@@ -430,7 +458,7 @@ describe('tool gateway: final actions and the outbox', () => {
     const { engine, gateway } = setup([]);
     const { task, action } = releasedEmail(engine);
     await gateway.release(task.id, action);
-    assert.equal(last(engine).type, 'action.failed');
+    assert.deepEqual(engine.store.all().slice(-2).map((e) => e.type), ['action.failed', 'goal.escalated']);
     assert.match(engine.getTask(task.id)!.actionResult!.detail, /no executor/);
     assert.deepEqual(engine.pendingActions(), []);
   });

@@ -28,6 +28,14 @@ describe('workspace tools', () => {
     assert.equal(await run('files.read', { path: '.' }), 'notes/idea.md');
   });
 
+  test('files.read declares the path it reads in one canonical form, so the engine can guard other tasks\' outputs', () => {
+    const reads = tools.get('files.read')!.reads!;
+    assert.deepEqual(reads({ path: './notes//idea.md' }), ['notes/idea.md']);
+    assert.deepEqual(reads({ path: 'notes/../brief.md' }), ['brief.md']);
+    assert.throws(() => reads({ path: '../secret.txt' }));
+    assert.equal(tools.get('files.write')!.reads, undefined);
+  });
+
   test('a missing path says paths are relative and shows what the workspace holds', async () => {
     await assert.rejects(run('files.read', { path: 'workspace/notes/idea.md' }), (err: Error) => {
       assert.ok(err instanceof ToolInputError);

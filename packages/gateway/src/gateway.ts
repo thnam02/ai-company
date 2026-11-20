@@ -30,7 +30,8 @@ export function worstCaseCallMs(settings: ToolSettings, backoff = DEFAULT_BACKOF
  * command queue, so a decision is acted on only once it is durable.
  */
 export interface GatewayEnginePort {
-  requestToolCall(taskId: string, agentId: string, call: ProposedAction): Promise<Result<ToolCallDecision>>;
+  /** `reads`: the workspace paths the call would read (another task's unfinished output is refused). */
+  requestToolCall(taskId: string, agentId: string, call: ProposedAction, reads: string[]): Promise<Result<ToolCallDecision>>;
   recordToolResult(taskId: string, idempotencyKey: string, result: ActionResult): Promise<Result<true>>;
   recordActionResult(taskId: string, idempotencyKey: string, result: ActionResult): Promise<Result<true>>;
   /** Durable before the action's first attempt, so recovery knows it may have run. */
@@ -153,7 +154,13 @@ export class ToolGateway {
   private async callOnce(taskId: string, agentId: string, tool: string, input: unknown): Promise<Result<string>> {
     if (this.closing) return fail('the server is stopping; try again later');
     const idempotencyKey = this.newKey();
-    const decision = await this.engine.requestToolCall(taskId, agentId, { tool, input, idempotencyKey });
+    let reads: string[] = [];
+    try {
+      reads = this.tools.get(tool)?.reads?.(input) ?? [];
+    } catch {
+      // Bad input: the tool itself reports it when it runs.
+    }
+    const decision = await this.engine.requestToolCall(taskId, agentId, { tool, input, idempotencyKey }, reads);
     if (!decision.ok) return decision;
     // Never on duplicate: the key was already used once.
     if (decision.value.kind !== 'allow') return fail('this call was already made; it was not run again');
@@ -253,11 +260,11 @@ export class ToolGateway {
     // The kill switch stops checks too: no state moves while the company is stopped.
     // Checks left waiting run on resume or on the stuck timer's next tick.
     if (await this.engine.isPaused()) return;
-    for (const { taskId, submission, artifacts, finalAction } of await this.engine.awaitingChecks()) {
+    for (const { taskId, submission, artifacts, outputs, finalAction } of await this.engine.awaitingChecks()) {
       let results: CheckResult[];
       let files: Record<string, string> = {};
       try {
-        const checked = this.checks({ artifacts, finalAction });
+        const checked = this.checks({ artifacts, finalAction, ...(outputs ? { outputs } : {}) });
         results = checked.results.map((r) => ({ ...r, detail: this.clip(r.detail, MAX_DETAIL) }));
         files = checked.files;
         // A review is held to the hashes of what passed; a file the checks could not hash cannot pass.

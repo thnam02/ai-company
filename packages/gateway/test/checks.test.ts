@@ -61,6 +61,14 @@ describe('automated checks (M5)', () => {
     assert.match(links, /leads outside the workspace/);
   });
 
+  test("a task's declared outputs get their own check, so a missing promised file is named as such", () => {
+    write('brief.md', '# Brief\nThe problem and the product.');
+    const r = byName(runChecks({ artifacts: ['notes/idea.md', 'brief.md', 'email.md'], outputs: ['brief.md', 'email.md'], finalAction: null }, ws));
+    assert.deepEqual([r['files.exist'].ok, r['files.exist'].detail], [true, '1 file(s) found']);
+    assert.equal(r['outputs.exist'].ok, false);
+    assert.equal(r['outputs.exist'].detail, 'email.md (a declared output of this task): does not exist');
+  });
+
   test('code files skip content checks (they get tests, lint and build later)', () => {
     write('app.ts', '// TODO\nexport const x = 1;');
     assert.deepEqual(runChecks({ artifacts: ['app.ts'], finalAction: null }, ws).map((r) => r.name), ['files.exist']);

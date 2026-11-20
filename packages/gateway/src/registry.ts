@@ -41,6 +41,11 @@ export interface ToolExecutor {
   dedupesByKey: boolean;
   /** Names of the server-side credentials this tool needs. */
   credentials?: string[];
+  /**
+   * The workspace paths a call would read, so the engine can refuse to read
+   * another task's output before that task is done. Throws or returns [] on bad input.
+   */
+  reads?(input: unknown): string[];
   /** Returns text for the model. Throws ToolInputError for bad input, TransientToolError for a safe-to-retry failure. */
   run(input: unknown, ctx: ToolRunContext): Promise<string>;
 }
