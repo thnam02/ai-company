@@ -12,6 +12,7 @@ import {
   MemoryCheckpointStore,
   ScriptedProvider,
   type CheckpointStore,
+  type ModelCallInfo,
   type ScriptedTurn,
 } from '@ai-company/agents';
 import { ToolRegistry, Workspace, workspaceTools, type ToolExecutor } from '@ai-company/gateway';
@@ -31,7 +32,7 @@ const EMAIL_CRITERIA = ['The email announces the launch and links the brief'];
 const PASS = { passed: true, score: 1, feedback: '', rubric: EMAIL_CRITERIA.map((criterion) => ({ criterion, met: true })) };
 const PLAN = [
   { key: 'brief', title: 'Write the product brief', acceptanceCriteria: BRIEF_CRITERIA, ownerId: 'kai', requiredTools: ['files.read', 'files.write'], dependsOn: [], costEstimateTokens: 20_000 },
-  { key: 'email', title: 'Draft the launch email', acceptanceCriteria: EMAIL_CRITERIA, ownerId: 'zara', requiredTools: ['files.read', 'email.send'], dependsOn: ['brief'], costEstimateTokens: 10_000 },
+  { key: 'email', title: 'Draft the launch email', acceptanceCriteria: EMAIL_CRITERIA, ownerId: 'zara', requiredTools: ['files.read', 'email.send'], finalAction: { tool: 'email.send' }, dependsOn: ['brief'], costEstimateTokens: 10_000 },
 ];
 const EMAIL = { to: 'team@example.com', subject: 'Our 3D AI office is live', body: 'Hi team, we launched. Brief: brief.md' };
 
@@ -55,6 +56,7 @@ interface Team {
   workspace: Workspace;
   logs: string[];
   newRuntime: (models: Record<string, ScriptedProvider>) => AgentRuntime;
+  modelCalls: ModelCallInfo[];
   call: (method: string, path: string, body?: unknown) => Promise<{ status: number; body: any }>;
   types: () => string[];
 }
@@ -89,6 +91,7 @@ async function team(scripts: Record<string, ScriptedTurn[]>, options: { limits?:
   await new Promise<void>((resolve) => server.http.listen(0, '127.0.0.1', resolve));
   const { port } = server.http.address() as AddressInfo;
   const checkpoints = new MemoryCheckpointStore();
+  const modelCalls: ModelCallInfo[] = [];
   let keys = 0;
   const newRuntime = (models: Record<string, ScriptedProvider>) =>
     new AgentRuntime({
@@ -99,6 +102,7 @@ async function team(scripts: Record<string, ScriptedTurn[]>, options: { limits?:
       log: (m) => logs.push(m),
       newKey: () => `key-${++keys}`,
       roleNotes: config.roleNotes,
+      onModelCall: (c) => modelCalls.push(c),
     });
   const models = Object.fromEntries(Object.entries(scripts).map(([id, turns]) => [id, new ScriptedProvider(turns)]));
   const t: Team = {
@@ -111,6 +115,7 @@ async function team(scripts: Record<string, ScriptedTurn[]>, options: { limits?:
     workspace,
     logs,
     newRuntime,
+    modelCalls,
     async call(method, path, body) {
       const res = await fetch(`http://127.0.0.1:${port}${path}`, {
         method,
@@ -321,6 +326,143 @@ describe('agent runtime: the test team, end to end with scripted models', () => 
   });
 });
 
+describe('task contracts: inputs, outputs and the planned action', () => {
+  const BRIEF_TASK = { ...PLAN[0], dependsOn: [], inputs: ['notes/idea.md'], outputs: ['brief.md'], finalAction: null };
+  const EMAIL_TASK = { ...PLAN[1], dependsOn: [], inputs: ['brief.md'], outputs: [] };
+
+  test('run 3: a submission without the planned action is refused with the reason; the retry reaches the CEO; the goal is done after approval', async () => {
+    const t = await team({
+      ava: [plan(PLAN)],
+      kai: [call('files_write', { path: 'brief.md', content: '# Brief\nProblem. Product. Pricing.' }), submit(BRIEF_CRITERIA, { artifacts: ['brief.md'] })],
+      rex: [verdict(true), verdict(true)],
+      zara: [submit(EMAIL_CRITERIA), submit(EMAIL_CRITERIA, { finalAction: { tool: 'email.send', input: EMAIL } })],
+    });
+    const goal = (await t.call('POST', '/goals', { text: GOAL, budgetTokens: 100_000 })).body;
+    await t.runtime.runUntilIdle();
+    for (const [id, m] of Object.entries(t.models)) assert.equal(m.remaining, 0, `${id} used every scripted turn`);
+    const [, email] = t.engine.listTasks();
+    assert.equal(email.state, 'awaiting_approval');
+
+    // Zara was told the plan made the action her job, and submit_work required it.
+    assert.match(text(t.models.zara, 0), /This task ends in an action: call submit_work with finalAction \{"tool": "email.send"/);
+    assert.ok(((t.models.zara.requests[0].tools![2].parameters as any).required as string[]).includes('finalAction'));
+    // The refusal came back as the tool result, so she retried; it was not escalated or counted as a review.
+    assert.match(t.models.zara.requests[1].messages.at(-1)!.content, /^error: this task must propose a finalAction using email\.send/);
+    assert.equal(t.types().filter((x) => x === 'task.contract_failed').length, 1);
+    assert.equal(t.types().filter((x) => x === 'review.failed' || x === 'task.escalated').length, 0);
+
+    assert.equal(t.engine.getGoal(goal.id)!.status, 'planned');
+    assert.deepEqual((await t.call('POST', `/tasks/${email.id}/approval`, { approved: true })).body, { state: 'done' });
+    // Done once the email is actually in the outbox, not when it was approved.
+    await until(() => t.engine.getGoal(goal.id)!.status === 'done');
+    assert.equal(readdirSync(join(t.dir, 'workspace', 'outbox')).length, 1);
+    assert.equal(t.types().filter((x) => x === 'goal.completed').length, 1);
+  });
+
+  test('run 2: a dependency the plan left out is added from inputs and outputs; paths are checked against the workspace', async () => {
+    const t = await team({
+      ava: [plan([{ ...BRIEF_TASK, inputs: ['workspace/notes/idea.md'] }, EMAIL_TASK]), plan([BRIEF_TASK, EMAIL_TASK])],
+      kai: [call('files_write', { path: 'brief.md', content: '# Brief\nProblem. Product. Pricing.' }), submit(BRIEF_CRITERIA)],
+      rex: [verdict(true), verdict(true)],
+      zara: [call('files_read', { path: 'brief.md' }), submit(EMAIL_CRITERIA, { finalAction: { tool: 'email.send', input: EMAIL } })],
+    });
+    await t.call('POST', '/goals', { text: GOAL, budgetTokens: 100_000 });
+    await t.runtime.runUntilIdle();
+    for (const [id, m] of Object.entries(t.models)) assert.equal(m.remaining, 0, `${id} used every scripted turn`);
+
+    // Ava's prompt lists the workspace files as data and says which tools need approval.
+    const first = text(t.models.ava, 0);
+    assert.match(first, /<<<([0-9a-f]{16}) workspace files\nnotes\/idea\.md\n\1>>>/);
+    assert.match(first, /email\.send[^\n]*needs the CEO's approval/);
+    // A path that is not in the workspace is rejected with the hint, and Ava re-planned.
+    assert.match(lastUser(t.models.ava, 1), /reads "workspace\/notes\/idea\.md", which is neither a file in the workspace nor another task's output \(paths are relative to the workspace/);
+
+    const [brief, email] = t.engine.listTasks();
+    assert.deepEqual(email.dependsOn, [brief.id]);
+    const added = t.engine.store.all().filter((e) => e.type === 'plan.dependency_added');
+    assert.deepEqual(added.map((e) => [e.taskId, e.data]), [[email.id, { dependsOn: brief.id, input: 'brief.md' }]]);
+    const seqOf = (type: string, taskId: string) => t.engine.store.all().find((e) => e.type === type && e.taskId === taskId)!.seq;
+    assert.ok(seqOf('task.started', email.id) > seqOf('task.done', brief.id), 'Zara started after the brief was done');
+    // The declared output counts as an artifact even though Kai did not list it.
+    const submitted = t.engine.store.all().find((e) => e.type === 'task.submitted' && e.taskId === brief.id)!;
+    assert.deepEqual((submitted.data as any).artifacts, ['brief.md']);
+    assert.equal(email.state, 'awaiting_approval');
+  });
+
+  test("a task cannot read another task's declared output until that task is done", async () => {
+    const t = await team({
+      kai: [call('report_blocked', { reason: 'The notes are not enough for a brief' })],
+      zara: [call('files_read', { path: 'brief.md' }), call('report_blocked', { reason: 'No brief to read' })],
+    });
+    writeFileSync(join(t.dir, 'workspace', 'brief.md'), 'an old brief');
+    const goal = must(t.engine.createGoal(GOAL, 100_000));
+    // No dependency and no declared input: only the read guard stands between Zara and an unfinished brief.
+    must(await t.server.agentPort.submitPlan(goal.id, 'ava', [BRIEF_TASK, { ...EMAIL_TASK, inputs: [] }]));
+    await t.runtime.runUntilIdle();
+    const reply = t.models.zara.requests[1].messages.at(-1)!.content;
+    assert.match(reply, /^error: "brief\.md" is the output of "Write the product brief", which is not done yet/);
+    assert.doesNotMatch(reply, /an old brief/);
+    assert.ok(t.engine.store.all().some((e) => e.type === 'tool.denied' && e.agentId === 'zara'));
+    assert.equal(t.types().filter((x) => x === 'tool.executed').length, 0);
+  });
+
+  test('outputs no worker can write are refused at planning: the outbox, folders, a workspace/ prefix', async () => {
+    const t = await team({});
+    mkdirSync(join(t.dir, 'workspace', 'site'));
+    const goal = must(t.engine.createGoal(GOAL, 100_000));
+    const r = await t.server.agentPort.submitPlan(goal.id, 'ava', [
+      { ...BRIEF_TASK, outputs: ['workspace/brief.md', 'site'] },
+      { ...EMAIL_TASK, inputs: [], outputs: ['workspace/outbox/launch-email.md', 'outbox/x.eml'] },
+    ]);
+    assert.equal(r.ok, false);
+    const error = (r as { error: string }).error;
+    assert.match(error, /output "workspace\/brief\.md": paths are relative to the workspace: write brief\.md, not workspace\/brief\.md/);
+    assert.match(error, /output "site": is a folder; list the files the task writes/);
+    assert.match(error, /output "outbox\/x\.eml": outbox\/ is written only by approved email\.send actions; an email is the task's finalAction, not an output file/);
+    assert.match(error, /output "workspace\/outbox\/launch-email\.md": paths are relative/);
+  });
+
+  test('a model call whose measurement fails is still recorded', async () => {
+    const t = await team({ kai: [submit(BRIEF_CRITERIA)], rex: [verdict(true)] });
+    const runtime = new AgentRuntime({
+      port: t.server.agentPort,
+      modelFor: (a) => (t.models[a.id] ? { provider: t.models[a.id], model: 'scripted' } : undefined),
+      workspace: t.workspace,
+      checkpoints: t.checkpoints,
+      log: (m) => t.logs.push(m),
+      onModelCall: () => {
+        throw new Error('hook broke');
+      },
+    });
+    const goal = must(t.engine.createGoal(GOAL, 100_000));
+    const [task] = must(await t.server.agentPort.submitPlan(goal.id, 'ava', [PLAN[0]]));
+    await runtime.runUntilIdle();
+    assert.equal(t.engine.getTask(task.id)!.state, 'done');
+    assert.equal(t.engine.getTask(task.id)!.tokens, 120, "Kai's turn was recorded");
+    assert.ok(t.logs.some((l) => /could not measure the call: hook broke/.test(l)));
+  });
+
+  test('every model call reports counted and sent prompt size against num_ctx', async () => {
+    const t = await team({ ava: [plan([PLAN[0]])], kai: [{ ...submit(BRIEF_CRITERIA), usage: { inputTokens: 900, outputTokens: 10 } }], rex: [verdict(true)] });
+    const goal = (await t.call('POST', '/goals', { text: GOAL, budgetTokens: 100_000 })).body;
+    await t.runtime.runUntilIdle();
+    const [brief] = t.engine.listTasks();
+    assert.deepEqual(
+      t.modelCalls.map((c) => [c.agentId, c.role, c.goalId, c.taskId ?? null, c.numCtx]),
+      [
+        ['ava', 'plan', goal.id, null, 12_288],
+        ['kai', 'work', goal.id, brief.id, 12_288],
+        ['rex', 'review', goal.id, brief.id, 12_288],
+      ],
+    );
+    const kai = t.modelCalls[1];
+    assert.equal(kai.inputTokens, 900);
+    assert.ok(kai.sentTokens > 0 && kai.promptChars > kai.sentTokens);
+    assert.equal(kai.truncated, false);
+    assert.ok(t.logs.some((l) => /\[model\] Kai work: 900 prompt tokens counted, ~\d+ sent of num_ctx 12288 \(\d+%\)$/.test(l)));
+  });
+});
+
 describe('agent port and the final-action executor', () => {
   test('the port exposes exactly the allowlisted commands and nothing for the CEO', async () => {
     const t = await team({});
@@ -368,7 +510,7 @@ describe('agent port and the final-action executor', () => {
       },
     );
     const released = (tool: string, key: string, input: unknown) => {
-      const [task] = must(t.engine.submitPlan(must(t.engine.createGoal(`g ${key}`, 100_000)).id, 'ava', [{ ...PLAN[1], dependsOn: [], requiredTools: [tool] }]));
+      const [task] = must(t.engine.submitPlan(must(t.engine.createGoal(`g ${key}`, 100_000)).id, 'ava', [{ ...PLAN[1], dependsOn: [], requiredTools: [tool], finalAction: { tool } }]));
       must(t.engine.start(task.id, 'zara'));
       must(t.engine.submitForReview(task.id, 'zara', { summary: 's', selfCheck: EMAIL_CRITERIA.map((criterion) => ({ criterion, met: true })), finalAction: { tool, input, idempotencyKey: key } }));
       must(t.engine.recordChecks(task.id, t.engine.getTask(task.id)!.submissions, []));
@@ -514,7 +656,7 @@ describe('agent runtime: safety holes found in review', () => {
   test('a worker is offered a final action only for tools its task was planned with', async () => {
     const t = await team({ zara: [call('report_blocked', { reason: 'stop here' })] });
     const goal = must(t.engine.createGoal(GOAL, 100_000));
-    must(t.engine.submitPlan(goal.id, 'ava', [{ ...PLAN[1], title: 'Write the brief', dependsOn: [], requiredTools: ['files.read', 'files.write'] }]));
+    must(t.engine.submitPlan(goal.id, 'ava', [{ ...PLAN[1], title: 'Write the brief', dependsOn: [], requiredTools: ['files.read', 'files.write'], finalAction: null }]));
     await t.runtime.runUntilIdle();
     const submit = t.models.zara.requests[0].tools!.find((d) => d.name === 'submit_work')!;
     assert.equal('finalAction' in (submit.parameters as any).properties, false, 'no finalAction on a task without email.send');
@@ -574,7 +716,7 @@ describe('agent runtime: safety holes found in review', () => {
         extraTools: [{ name: 'slow.send', description: '', parameters: {}, dedupesByKey: false, run: () => new Promise((r) => (finish = () => r('sent'))) }],
       },
     );
-    const [task] = must(t.engine.submitPlan(must(t.engine.createGoal('g', 100_000)).id, 'ava', [{ ...PLAN[1], dependsOn: [], requiredTools: ['slow.send'] }]));
+    const [task] = must(t.engine.submitPlan(must(t.engine.createGoal('g', 100_000)).id, 'ava', [{ ...PLAN[1], dependsOn: [], requiredTools: ['slow.send'], finalAction: { tool: 'slow.send' } }]));
     must(t.engine.start(task.id, 'zara'));
     must(t.engine.submitForReview(task.id, 'zara', { summary: 's', selfCheck: EMAIL_CRITERIA.map((criterion) => ({ criterion, met: true })), finalAction: { tool: 'slow.send', input: {}, idempotencyKey: 'slow-1' } }));
     must(t.engine.recordChecks(task.id, t.engine.getTask(task.id)!.submissions, []));
@@ -600,7 +742,7 @@ describe('role memory', () => {
       {
         kai: [submit(BRIEF_CRITERIA), submit(BRIEF_CRITERIA), submit(BRIEF_CRITERIA)],
         rex: [verdict(false, 'Add a pricing section'), verdict(true), verdict(true), verdict(true)],
-        zara: [submit(EMAIL_CRITERIA)],
+        zara: [submit(EMAIL_CRITERIA, { finalAction: { tool: 'email.send', input: EMAIL } })],
       },
       { config: (c) => (c.roles = { researcher: 'Always say which notes file you used.', writer: 'Keep emails under 120 words.' }) },
     );

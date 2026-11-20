@@ -47,8 +47,13 @@ export const PLAN_SCHEMA: JsonSchema = {
           requiredTools: { type: 'array', items: { type: 'string' } },
           dependsOn: { type: 'array', items: { type: 'string' } },
           costEstimateTokens: { type: 'integer' },
+          inputs: { type: 'array', items: { type: 'string' } },
+          outputs: { type: 'array', items: { type: 'string' } },
+          finalAction: {
+            anyOf: [{ type: 'object', properties: { tool: { type: 'string' } }, required: ['tool'], additionalProperties: false }, { type: 'null' }],
+          },
         },
-        required: ['key', 'title', 'acceptanceCriteria', 'ownerId', 'requiredTools', 'dependsOn', 'costEstimateTokens'],
+        required: ['key', 'title', 'acceptanceCriteria', 'ownerId', 'requiredTools', 'dependsOn', 'costEstimateTokens', 'inputs', 'outputs', 'finalAction'],
         additionalProperties: false,
       },
     },
@@ -59,10 +64,14 @@ export const PLAN_SCHEMA: JsonSchema = {
 
 const notesFor = (notes: string | undefined) => (notes?.trim() ? [`How to do your job (from the CEO):\n${notes.trim()}`] : []);
 
-export function plannerPrompt(agent: AgentView, goal: Goal, view: CompanyView, notes?: string): { system: string; user: string } {
+export function plannerPrompt(agent: AgentView, goal: Goal, view: CompanyView, notes?: string, files: string[] = [], tag: string = newFenceTag()): { system: string; user: string } {
   const workers = view.agents.filter((a) => a.kind === 'worker' && !a.benched);
   const roster = workers.map((w) => `${w.id} (${w.name}, ${w.role}); tools: ${w.tools.length ? w.tools.join(', ') : 'none'}`);
-  const tools = view.tools.map((t) => `${t.name} (tier ${t.tier})${t.description ? `: ${t.description}` : ''}`);
+  // A tool some worker may use only as a final action needs the CEO's approval.
+  const approval = new Set(view.agents.flatMap((a) => Object.entries(a.toolAccess ?? {}).filter(([, access]) => access === 'final').map(([tool]) => tool)));
+  const tools = view.tools.map(
+    (t) => `${t.name} (tier ${t.tier}${approval.has(t.name) ? ', needs the CEO\'s approval: only as a task\'s finalAction' : ''})${t.description ? `: ${t.description}` : ''}`,
+  );
   const left = goal.budgetTokens - goal.spentTokens;
   // Half is left for reviews, rework and re-plans; a total equal to the budget
   // left is always over by the time the plan is checked.
@@ -71,6 +80,7 @@ export function plannerPrompt(agent: AgentView, goal: Goal, view: CompanyView, n
     system: [
       `You are ${agent.name}, the chief of staff of an AI company. You turn the CEO's goal into a small plan of tasks for the workers.`,
       'You never do the work yourself. Answer only with JSON matching the schema.',
+      untrustedRule(tag),
       ...notesFor(notes),
     ].join('\n'),
     user: [
@@ -83,6 +93,9 @@ export function plannerPrompt(agent: AgentView, goal: Goal, view: CompanyView, n
       'Tools:',
       list(tools),
       '',
+      'Files in the workspace now (paths relative to the workspace):',
+      fence(tag, 'workspace files', files.length ? files.join('\n') : '(none)'),
+      '',
       'Rules:',
       list([
         'Make one task per deliverable (a file, an email). Workers read the files they need themselves: never make a task only to read, research or summarise for another worker.',
@@ -90,6 +103,9 @@ export function plannerPrompt(agent: AgentView, goal: Goal, view: CompanyView, n
         'Each task has one owner, a short title that names its output (e.g. "Write brief.md") and 1–3 concrete acceptance criteria a reviewer can check by reading the output.',
         'requiredTools lists the tools the task needs; the owner must have every one of them.',
         'dependsOn lists the keys of tasks whose results this task uses; they must be done first.',
+        'inputs lists the workspace files (or folders) the task reads: files listed above, or another task\'s outputs. Use paths exactly as listed (notes/idea.md, not workspace/notes/idea.md).',
+        'outputs lists the files the task writes with files.write (e.g. brief.md), not folders; each file has one task that writes it. A task that reads another task\'s output depends on it. An email is not an output file: it is the task\'s finalAction, and outbox/ cannot be written.',
+        'finalAction is {"tool": "<tool>"} for a task that sends or publishes with a tool marked "needs the CEO\'s approval" (one such action per task, and the tool is in requiredTools); for every other task it is null.',
         `costEstimateTokens is your estimate per task (usually 10000–50000); the total of all costEstimateTokens must be at most ${ceiling}, leaving the rest for reviews and rework.`,
       ]),
     ].join('\n'),
@@ -141,7 +157,12 @@ export function workerTask(task: Task, goal: Goal | undefined, view: CompanyView
     list(task.acceptanceCriteria),
   ];
   if (deps.length) parts.push('', 'Results of the tasks this one builds on:', list(deps));
-  if (finalTools.length) {
+  if (task.inputs?.length) parts.push('', `Files to read: ${task.inputs.join(', ')}`);
+  if (task.outputs?.length) parts.push('', `Files you must write (the checks confirm they exist): ${task.outputs.join(', ')}`);
+  const planned = task.plannedAction?.tool;
+  if (planned && finalTools.includes(planned)) {
+    parts.push('', `This task ends in an action: call submit_work with finalAction {"tool": "${planned}", "input": {…}}. Do not call ${planned} yourself; it runs only after review and CEO approval. A submission without it is refused.`);
+  } else if (finalTools.length) {
     parts.push('', `To use ${finalTools.join(' or ')}, do not call it: put it in submit_work as finalAction. It runs only after review and CEO approval.`);
   }
   if (memory) parts.push('', memory);

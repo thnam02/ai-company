@@ -133,7 +133,7 @@ for (const backend of backends) {
       const [build, mail] = must(
         seed.engine.submitPlan(goal.id, 'ava', [
           { key: 'build', title: 'Build it', acceptanceCriteria: ['Builds'], ownerId: 'kai', requiredTools: ['repo.read'], costEstimateTokens: 5_000 },
-          { key: 'mail', title: 'Announce it', acceptanceCriteria: ['Clear'], ownerId: 'omar', requiredTools: ['email.send'], costEstimateTokens: 5_000 },
+          { key: 'mail', title: 'Announce it', acceptanceCriteria: ['Clear'], ownerId: 'omar', requiredTools: ['email.send'], finalAction: { tool: 'email.send' }, costEstimateTokens: 5_000 },
         ]),
       );
       must(seed.engine.start(build.id, 'kai'));

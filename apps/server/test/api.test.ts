@@ -85,7 +85,7 @@ function taskAwaitingApproval(engine: WorkflowEngine) {
   const goal = must(engine.createGoal('Close the deal', 100_000));
   const [t] = must(
     engine.submitPlan(goal.id, 'ava', [
-      { key: 'mail', title: 'Email the client', acceptanceCriteria: ['Polite'], ownerId: 'omar', requiredTools: ['email.send'], costEstimateTokens: 1_000 },
+      { key: 'mail', title: 'Email the client', acceptanceCriteria: ['Polite'], ownerId: 'omar', requiredTools: ['email.send'], finalAction: { tool: 'email.send' }, costEstimateTokens: 1_000 },
     ]),
   );
   must(engine.start(t.id, 'omar'));

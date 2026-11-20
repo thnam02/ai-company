@@ -1,7 +1,7 @@
 import type { Goal, PlanTask, RubricItem, Task } from '@ai-company/core';
 import type { CheckpointStore } from './checkpoints.ts';
 import { PLAN_SCHEMA, VERDICT_SCHEMA, feedbackMessage, newFenceTag, plannerPrompt, reviewerPrompt, roleMemory, workerSystem, workerTask } from './context.ts';
-import { totalTokens, type ChatMessage, type ChatResult, type ModelOptions, type ModelProvider, type ToolCall, type ToolDefinition } from './model.ts';
+import { contextUse, totalTokens, type ChatMessage, type ChatResult, type ModelCallInfo, type ModelOptions, type ModelProvider, type ToolCall, type ToolDefinition } from './model.ts';
 import type { AgentPort, AgentView, CompanyView, ToolInfo } from './port.ts';
 
 /** The model an agent runs on, resolved from its "<provider>:<model>" ref. */
@@ -27,6 +27,8 @@ export interface RoleContext {
   roleNotes?: string;
   signal?: AbortSignal;
   log: (message: string) => void;
+  /** Every model call's prompt size against the context window (also logged). */
+  onModelCall?: (call: ModelCallInfo) => void;
 }
 
 /** True when the unit changed company state (so the runtime should look again right away). */
@@ -43,12 +45,12 @@ const BLOCKED = 'report_blocked';
  * engine's reasons; the engine decides when to stop (maxReplans, budget).
  */
 export async function runPlanner(ctx: RoleContext, goal: Goal, view: CompanyView): Promise<Progress> {
-  const { system, user } = plannerPrompt(ctx.agent, goal, view, ctx.roleNotes);
+  const { system, user } = plannerPrompt(ctx.agent, goal, view, ctx.roleNotes, workspaceFiles(ctx));
   const messages: ChatMessage[] = [{ role: 'system', content: system }, { role: 'user', content: user }];
   let progress = false;
   for (;;) {
     if (!(await mayWork(ctx))) return progress;
-    const result = await chat(ctx, messages, undefined, PLAN_SCHEMA);
+    const result = await chat(ctx, { role: 'plan', goalId: goal.id }, messages, undefined, PLAN_SCHEMA);
     const recorded = await ctx.port.recordGoalStep(goal.id, ctx.agent.id, totalTokens(result.usage));
     if (!recorded.ok) {
       ctx.log(`${ctx.agent.name} could not record a planning turn: ${recorded.error}`);
@@ -58,7 +60,7 @@ export async function runPlanner(ctx: RoleContext, goal: Goal, view: CompanyView
     messages.push(answer(result));
 
     const parsed = parseJson(result.text);
-    const plan = Array.isArray(parsed?.tasks) ? (parsed.tasks as PlanTask[]) : [];
+    const plan = Array.isArray(parsed?.tasks) ? (parsed.tasks as unknown[]).map(planTask) : [];
     // Even an unreadable answer is submitted (as an empty plan), so the engine counts it.
     const submitted = await ctx.port.submitPlan(goal.id, ctx.agent.id, plan);
     if (submitted.ok) {
@@ -100,8 +102,10 @@ export async function runWorker(ctx: RoleContext, task: Task, view: CompanyView)
   const runnable = new Map(view.tools.flatMap((t) => (t.runnable ? [[t.name, t.runnable] as const] : [])));
   const callable = agent.tools.filter((t) => agent.toolAccess[t] === 'call' && runnable.has(t));
   // Final actions only for tools the plan gave this task: the engine refuses any other.
-  const finalTools = agent.tools.filter((t) => agent.toolAccess[t] === 'final' && runnable.has(t) && task.requiredTools.includes(t));
-  const { definitions, toolName } = workerTools(runnable, callable, finalTools);
+  // A planned action is the only one offered, and submit_work must carry it.
+  const planned = task.plannedAction?.tool;
+  const finalTools = agent.tools.filter((t) => agent.toolAccess[t] === 'final' && runnable.has(t) && task.requiredTools.includes(t) && (!planned || t === planned));
+  const { definitions, toolName } = workerTools(runnable, callable, finalTools, !!planned && finalTools.includes(planned));
 
   // Resume from the checkpoint of this run, adding feedback that arrived since.
   const saved = ctx.checkpoints.load(task.id, agent.id);
@@ -130,7 +134,7 @@ export async function runWorker(ctx: RoleContext, task: Task, view: CompanyView)
     }
     task = current;
 
-    const result = await chat(ctx, messages, definitions);
+    const result = await chat(ctx, { role: 'work', goalId: task.goalId, taskId: task.id }, messages, definitions);
     const stepped = await port.recordStep(task.id, agent.id, totalTokens(result.usage));
     if (!stepped.ok) {
       ctx.log(`${agent.name} could not record a step: ${stepped.error}`);
@@ -181,7 +185,7 @@ async function useTool(ctx: RoleContext, task: Task, tool: string, input: Record
   return result.ok ? result.value : `error: ${result.error}`;
 }
 
-function workerTools(runnable: Map<string, NonNullable<ToolInfo['runnable']>>, callable: string[], finalTools: string[]) {
+function workerTools(runnable: Map<string, NonNullable<ToolInfo['runnable']>>, callable: string[], finalTools: string[], actionRequired = false) {
   // Model-facing names avoid dots, which some vendors reject.
   const toolName = new Map<string, string>();
   const modelName = (name: string) => {
@@ -197,7 +201,7 @@ function workerTools(runnable: Map<string, NonNullable<ToolInfo['runnable']>>, c
     ? {
         finalAction: {
           type: 'object',
-          description: `Optional. Something to send or publish after review and CEO approval. Tools: ${finalTools
+          description: `${actionRequired ? 'Required: this task ends in this action.' : 'Optional.'} Something to send or publish after review and CEO approval. Tools: ${finalTools
             .map((t) => `${t} (input: ${JSON.stringify(runnable.get(t)!.parameters)})`)
             .join('; ')}`,
           properties: { tool: { type: 'string', enum: finalTools }, input: { type: 'object' } },
@@ -221,7 +225,7 @@ function workerTools(runnable: Map<string, NonNullable<ToolInfo['runnable']>>, c
           artifacts: { type: 'array', items: { type: 'string' }, description: 'Workspace paths of the files you produced' },
           ...finalAction,
         },
-        required: ['summary', 'selfCheck'],
+        required: actionRequired ? ['summary', 'selfCheck', 'finalAction'] : ['summary', 'selfCheck'],
       },
     },
     {
@@ -251,6 +255,26 @@ function submission(call: ToolCall, newKey: () => string) {
   return { summary: typeof a.summary === 'string' ? a.summary : '', selfCheck, artifacts, ...(finalAction ? { finalAction } : {}) };
 }
 
+/** What the workspace holds, for the planner's inputs (read by the runtime, not a tool call). */
+function workspaceFiles(ctx: RoleContext): string[] {
+  try {
+    const listing = ctx.workspace.read('.');
+    return listing.split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 100);
+  } catch {
+    return [];
+  }
+}
+
+/** A plan task as the model wrote it; the engine checks every field. finalAction may come as a tool name. */
+function planTask(raw: unknown): PlanTask {
+  if (!raw || typeof raw !== 'object') return raw as PlanTask;
+  const t = raw as Record<string, unknown>;
+  const fa = t.finalAction;
+  const finalAction =
+    typeof fa === 'string' ? (fa.trim() ? { tool: fa.trim() } : null) : fa && typeof fa === 'object' && typeof (fa as { tool?: unknown }).tool === 'string' && (fa as { tool: string }).tool.trim() ? { tool: (fa as { tool: string }).tool.trim() } : fa === undefined ? undefined : null;
+  return { ...(t as unknown as PlanTask), ...(finalAction !== undefined ? { finalAction } : {}) };
+}
+
 const toolResult = (call: ToolCall, content: string): ChatMessage => ({ role: 'tool', content, toolCallId: call.id, name: call.name });
 
 // ───────────────────────── reviewer ─────────────────────────
@@ -270,7 +294,7 @@ export async function runReviewer(ctx: RoleContext, task: Task): Promise<Progres
   const messages: ChatMessage[] = [{ role: 'system', content: system }, { role: 'user', content: user }];
   for (let attempt = 0; attempt < 3; attempt++) {
     if (!(await mayWork(ctx))) return false;
-    const result = await chat(ctx, messages, undefined, VERDICT_SCHEMA);
+    const result = await chat(ctx, { role: 'review', goalId: task.goalId, taskId: task.id }, messages, undefined, VERDICT_SCHEMA);
     const recorded = await ctx.port.recordGoalStep(task.goalId, ctx.agent.id, totalTokens(result.usage));
     if (!recorded.ok) return false;
     const v = parseJson(result.text);
@@ -364,11 +388,22 @@ async function mayWork(ctx: RoleContext): Promise<boolean> {
   return !view.companyPaused && !!me && !me.paused && !me.benched;
 }
 
-function chat(ctx: RoleContext, messages: ChatMessage[], tools?: ToolDefinition[], format?: Record<string, unknown>) {
-  return ctx.model.provider.chat(
-    { model: ctx.model.model, messages, ...(tools ? { tools } : {}), ...(format ? { format } : {}), ...(ctx.model.options ? { options: ctx.model.options } : {}) },
-    ctx.signal,
-  );
+type CallFor = { role: ModelCallInfo['role']; goalId?: string; taskId?: string };
+
+async function chat(ctx: RoleContext, about: CallFor, messages: ChatMessage[], tools?: ToolDefinition[], format?: Record<string, unknown>) {
+  const request = { model: ctx.model.model, messages, ...(tools ? { tools } : {}), ...(format ? { format } : {}), ...(ctx.model.options ? { options: ctx.model.options } : {}) };
+  const result = await ctx.model.provider.chat(request, ctx.signal);
+  // Measuring is best effort: the turn is paid for, so nothing here may stop it being recorded.
+  try {
+    const use = contextUse(request, result.usage);
+    const info: ModelCallInfo = { agentId: ctx.agent.id, ...about, model: ctx.model.model, inputTokens: result.usage.inputTokens, outputTokens: result.usage.outputTokens, estimated: !!result.usage.estimated, ...use };
+    const window = use.numCtx ? ` of num_ctx ${use.numCtx} (${Math.round((100 * Math.max(info.inputTokens, use.sentTokens)) / use.numCtx)}%)` : '';
+    ctx.log(`${use.truncated ? 'WARNING prompt likely truncated: ' : ''}[model] ${ctx.agent.name} ${about.role}: ${info.inputTokens} prompt tokens counted, ~${use.sentTokens} sent${window}`);
+    ctx.onModelCall?.(info);
+  } catch (e) {
+    ctx.log(`[model] ${ctx.agent.name} ${about.role}: could not measure the call: ${(e as Error).message}`);
+  }
+  return result;
 }
 
 function parseJson(text: string): any {

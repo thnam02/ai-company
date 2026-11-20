@@ -17,7 +17,7 @@ function history() {
   must(engine.recordGoalStep(goal.id, 'ava', 1_500));
   const plan = [
     { key: 'build', title: 'Build it', acceptanceCriteria: ['Builds'], ownerId: 'kai', requiredTools: ['repo.read'], costEstimateTokens: 5_000 },
-    { key: 'mail', title: 'Announce it', acceptanceCriteria: ['Clear'], ownerId: 'omar', requiredTools: ['email.send'], dependsOn: ['build'], costEstimateTokens: 5_000 },
+    { key: 'mail', title: 'Announce it', acceptanceCriteria: ['Clear'], ownerId: 'omar', requiredTools: ['email.send'], finalAction: { tool: 'email.send' }, dependsOn: ['build'], costEstimateTokens: 5_000 },
   ];
   const [build, mail] = must(engine.submitPlan(goal.id, 'ava', plan));
 
@@ -76,9 +76,9 @@ describe('run report', () => {
       toolCalls: { allowed: 1, denied: 1, duplicate: 0, failed: 1 },
       tokens: 2_500 + 500 + 2_100 + 6_000 + 4_000,
     });
-    assert.deepEqual(report.goals.map((g) => [g.id, g.planAttempts, g.planningTokens, g.reviewTokens]), [
-      [goal.id, 2, 2_500, 2_100],
-      [engine.listGoals()[1].id, 1, 500, 0],
+    assert.deepEqual(report.goals.map((g) => [g.id, g.status, g.planAttempts, g.planningTokens, g.reviewTokens]), [
+      [goal.id, 'done', 2, 2_500, 2_100],
+      [engine.listGoals()[1].id, engine.listGoals()[1].status, 1, 500, 0],
     ]);
     const byId = Object.fromEntries(report.tasks.map((t) => [t.id, t]));
     assert.deepEqual(byId[build.id], {

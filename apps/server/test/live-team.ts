@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WorkflowEngine, type Limits } from '@ai-company/core';
-import { AgentRuntime, MemoryCheckpointStore, OllamaProvider } from '@ai-company/agents';
+import { AgentRuntime, MemoryCheckpointStore, OllamaProvider, type ModelCallInfo } from '@ai-company/agents';
 import { ToolRegistry, Workspace, workspaceTools } from '@ai-company/gateway';
 import { createCompanyServer, type CompanyServer } from '../src/app.ts';
 import { bootstrapAgents, buildPolicy, parseCompanyConfig } from '../src/company.ts';
@@ -35,7 +35,7 @@ export interface LiveTeam {
  * fixture notes in its workspace. Everything else is the production path:
  * the engine, the command queue, the agent port, the runtime, the tools.
  */
-export async function liveTeam(options: { ollamaUrl: string; model: string; limits?: Partial<Limits> }): Promise<LiveTeam> {
+export async function liveTeam(options: { ollamaUrl: string; model: string; limits?: Partial<Limits>; onModelCall?: (call: ModelCallInfo) => void }): Promise<LiveTeam> {
   const raw = JSON.parse(readFileSync(TEST_TEAM, 'utf8'));
   for (const a of raw.agents) a.model = `ollama:${options.model}`;
   raw.limits = { ...raw.limits, ...options.limits };
@@ -70,6 +70,7 @@ export async function liveTeam(options: { ollamaUrl: string; model: string; limi
     roleNotes: config.roleNotes,
     log,
     idleMs: 250,
+    ...(options.onModelCall ? { onModelCall: options.onModelCall } : {}),
   });
 
   // Peak memory: this process, and the model as Ollama reports it.

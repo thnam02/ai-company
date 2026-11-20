@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Task } from '@ai-company/core';
 import type { CheckpointStore } from './checkpoints.ts';
+import type { ModelCallInfo } from './model.ts';
 import type { AgentPort, AgentView, CompanyView } from './port.ts';
 import { runPlanner, runReviewer, runWorker, type AgentModel, type FileReader, type Progress, type RoleContext } from './roles.ts';
 
@@ -19,6 +20,8 @@ export interface RuntimeOptions {
   newKey?: () => string;
   /** The CEO's notes per role ("how to do this job"), from the company config. Read-only for agents. */
   roleNotes?: Record<string, string>;
+  /** Every model call's prompt size against the context window; each is also logged. */
+  onModelCall?: (call: ModelCallInfo) => void;
 }
 
 /**
@@ -142,6 +145,7 @@ export class AgentRuntime {
       newKey: this.options.newKey ?? (() => randomUUID()),
       ...(this.options.roleNotes?.[agent.role] ? { roleNotes: this.options.roleNotes[agent.role] } : {}),
       log: this.log,
+      ...(this.options.onModelCall ? { onModelCall: this.options.onModelCall } : {}),
       ...(signal ? { signal } : {}),
     };
   }

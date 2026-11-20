@@ -1,6 +1,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
+import { existsSync, statSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { fail, ok, type Outcome, type PlanTask, type Resolution, type Result, type ReviewVerdict, type Submission, type TaskState, type WorkflowEngine } from '@ai-company/core';
+import { fail, normalizePath, ok, type Outcome, type PlanTask, type Resolution, type Result, type ReviewVerdict, type Submission, type TaskState, type WorkflowEngine } from '@ai-company/core';
 import type { AgentPort, AgentView, CompanyView, ToolAccess } from '@ai-company/agents';
 import { ToolGateway, ToolRegistry, checkSubmission, fingerprint, type CheckSettings, type CredentialStore, type GatewayOptions, type ToolSettings, type Workspace } from '@ai-company/gateway';
 import type { DurableEventStore } from './durable-store.ts';
@@ -131,7 +132,7 @@ export function createCompanyServer(options: ServerOptions): CompanyServer {
   // it runs a tool only once the `allow` (or the release) is durable.
   const gateway = new ToolGateway({
     engine: {
-      requestToolCall: (taskId, agentId, call) => run(() => engine.requestToolCall(taskId, agentId, call)),
+      requestToolCall: (taskId, agentId, call, reads) => run(() => engine.requestToolCall(taskId, agentId, call, reads)),
       recordToolResult: (taskId, key, result) => run(() => engine.recordToolResult(taskId, key, result)),
       recordActionResult: (taskId, key, result) => run(() => engine.recordActionResult(taskId, key, result)),
       recordActionStarted: (taskId, key) => run(() => engine.recordActionStarted(taskId, key)),
@@ -158,7 +159,12 @@ export function createCompanyServer(options: ServerOptions): CompanyServer {
   // queue, so an agent sees a result (e.g. a tool `allow`) only once it is durable.
   const agentPort: AgentPort = Object.freeze({
     view: () => run(() => agentView(engine, gateway)),
-    submitPlan: (goalId: string, orchestratorId: string, plan: PlanTask[]) => run(() => engine.submitPlan(goalId, orchestratorId, plan)),
+    // The engine does no I/O: the server says which of the plan's inputs exist, and which outputs cannot be written.
+    submitPlan: (goalId: string, orchestratorId: string, plan: PlanTask[]) =>
+      run(() => {
+        const workspace = options.workspace ?? null;
+        return engine.submitPlan(goalId, orchestratorId, plan, { existingFiles: existingInputs(plan, workspace), outputProblems: outputProblems(plan, workspace) });
+      }),
     start: (taskId: string, agentId: string) => run(() => engine.start(taskId, agentId)),
     recordStep: (taskId: string, agentId: string, tokens: number) => run(() => engine.recordStep(taskId, agentId, tokens)),
     recordGoalStep: (goalId: string, agentId: string, tokens: number) => run(() => engine.recordGoalStep(goalId, agentId, tokens)),
@@ -332,6 +338,44 @@ export function createCompanyServer(options: ServerOptions): CompanyServer {
       });
     },
   };
+}
+
+/** The plan's inputs that exist in the workspace (files or folders), in their normalised form. */
+function existingInputs(plan: PlanTask[], workspace: Workspace | null): string[] {
+  if (!workspace || !Array.isArray(plan)) return [];
+  const inputs = plan.flatMap((t) => (t && typeof t === 'object' && Array.isArray(t.inputs) ? t.inputs.slice(0, 50) : []));
+  return [...new Set(inputs.map(normalizePath).filter((p): p is string => p !== null))].filter((p) => {
+    try {
+      return existsSync(workspace.resolve(p));
+    } catch {
+      return false;
+    }
+  });
+}
+
+/**
+ * Declared outputs no worker could produce with files.write, and why: the
+ * task would fail its checks however good the work. Paths in normalised form.
+ */
+function outputProblems(plan: PlanTask[], workspace: Workspace | null): [string, string][] {
+  if (!workspace || !Array.isArray(plan)) return [];
+  const outputs = plan.flatMap((t) => (t && typeof t === 'object' && Array.isArray(t.outputs) ? t.outputs.slice(0, 50) : []));
+  const problems: [string, string][] = [];
+  for (const p of new Set(outputs.map(normalizePath).filter((x): x is string => x !== null))) {
+    const [first] = p.split('/');
+    let full: string;
+    try {
+      full = workspace.resolve(p);
+    } catch (e) {
+      problems.push([p, (e as Error).message]);
+      continue;
+    }
+    if (workspace.isOutbox(full)) problems.push([p, 'outbox/ is written only by approved email.send actions; an email is the task\'s finalAction, not an output file']);
+    else if (statSync(full, { throwIfNoEntry: false })?.isDirectory()) problems.push([p, 'is a folder; list the files the task writes']);
+    // The workspace root is often called workspace/; a path that starts with it again is almost always a mistake.
+    else if (first.toLowerCase() === 'workspace' && p.includes('/') && !existsSync(workspace.resolve(first))) problems.push([p, `paths are relative to the workspace: write ${p.slice(first.length + 1)}, not ${p}`]);
+  }
+  return problems;
 }
 
 /** Everything the 3D office needs to draw the company, plus the seq to resume the stream from. */

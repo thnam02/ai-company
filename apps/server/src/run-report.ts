@@ -92,6 +92,9 @@ export function buildRunReport(events: readonly EngineEvent[]): RunReport {
       case 'goal.escalated':
         goals.get(e.goalId!)!.status = 'escalated';
         break;
+      case 'goal.completed':
+        goals.get(e.goalId!)!.status = 'done';
+        break;
       case 'task.assigned':
         if (t) {
           t.state = 'assigned';

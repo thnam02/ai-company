@@ -61,6 +61,48 @@ export interface Usage {
   estimated?: boolean;
 }
 
+/**
+ * One model call's prompt against the model's context window. Ollama cuts a
+ * prompt that does not fit without an error and then reports far fewer
+ * prompt tokens than were sent (about half of num_ctx), so a cut is seen by
+ * comparing what was sent with what was counted, not by a count near the limit.
+ */
+export interface ModelCallInfo {
+  agentId: string;
+  role: 'plan' | 'work' | 'review';
+  goalId?: string;
+  taskId?: string;
+  model: string;
+  /** Prompt tokens the provider counted (Ollama: prompt_eval_count). */
+  inputTokens: number;
+  outputTokens: number;
+  /** The provider gave no counts; these are estimates. */
+  estimated: boolean;
+  /** Characters sent: messages, tool definitions and the answer schema. */
+  promptChars: number;
+  /** promptChars / CHARS_PER_TOKEN: what the prompt should have counted. */
+  sentTokens: number;
+  /** The context window asked for (Ollama num_ctx), if any. */
+  numCtx: number | null;
+  /** The prompt did not fit, or far fewer tokens were counted than sent. */
+  truncated: boolean;
+}
+
+/** Measured on qwen3:8b for English prompts: about 3.6 characters per token. */
+export const CHARS_PER_TOKEN = 3.5;
+
+export function contextUse(request: ChatRequest, usage: Usage): Pick<ModelCallInfo, 'promptChars' | 'sentTokens' | 'numCtx' | 'truncated'> {
+  const promptChars =
+    request.messages.reduce((n, m) => n + m.content.length, 0) +
+    (request.tools ? JSON.stringify(request.tools).length : 0) +
+    (request.format ? JSON.stringify(request.format).length : 0);
+  const sentTokens = Math.round(promptChars / CHARS_PER_TOKEN);
+  const numCtx = request.options?.numCtx ?? null;
+  const counted = usage.estimated ? null : usage.inputTokens;
+  const truncated = numCtx !== null && (sentTokens > numCtx || (counted !== null && sentTokens > 1_000 && counted < 0.6 * sentTokens));
+  return { promptChars, sentTokens, numCtx, truncated };
+}
+
 export interface ChatResult {
   text: string;
   toolCalls: ToolCall[];
