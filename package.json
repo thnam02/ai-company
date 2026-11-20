@@ -15,7 +15,8 @@
     "test": "node --test \"packages/*/test/**/*.test.ts\" \"apps/*/test/**/*.test.ts\"",
     "typecheck": "tsc -p tsconfig.json",
     "office": "npx --yes serve apps/office",
-    "server": "node apps/server/src/main.ts"
+    "server": "node apps/server/src/main.ts",
+    "eval": "node apps/server/scripts/eval-team.ts"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
