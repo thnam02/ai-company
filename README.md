@@ -8,11 +8,11 @@ The core rule: **LLMs propose, deterministic code decides.** Agents can't change
 
 | Part | Where | Status |
 | --- | --- | --- |
-| Control plane: workflow engine, policy, limits, event log | `packages/core` | ✅ Done, 71 tests |
+| Control plane: workflow engine, policy, limits, event log | `packages/core` | ✅ Done, 82 tests |
 | 3D office UI | `apps/office` | 🟡 Prototype with simulated agents |
-| Server, SQLite or Postgres, WebSocket | `apps/server` | ✅ Done, 100 tests (85 without Postgres) |
-| Agent runtime: orchestrator, workers, reviewer on Ollama or Claude models | `packages/agents` | ✅ Done, 18 tests plus end-to-end server tests with scripted models (M3a); the test team passes live on `qwen3:8b` (M3b) |
-| Tool gateway: runs every tool after the engine allows it, records results, holds credentials, timeouts, retries, rate limits | `packages/gateway` | ✅ Done, 42 tests (M4, M5) |
+| Server, SQLite or Postgres, WebSocket | `apps/server` | ✅ Done, 114 tests (99 without Postgres) |
+| Agent runtime: orchestrator, workers, reviewer on Ollama or Claude models | `packages/agents` | ✅ Done, 23 tests plus end-to-end server tests with scripted models (M3a); the test team passes live on `qwen3:8b` (M3b) |
+| Tool gateway: runs every tool after the engine allows it, records results, holds credentials, timeouts, retries, rate limits | `packages/gateway` | ✅ Done, 46 tests (M4, M5) |
 | Reviewer rubric and automated checks (content, email) before review | `packages/gateway`, `packages/agents` | ✅ Done (M5); code checks come with M7 |
 
 Full plan: [`docs/roadmap.md`](docs/roadmap.md) · Design: [`docs/architecture.md`](docs/architecture.md)
@@ -26,6 +26,7 @@ npm install
 npm test             # all tests; Postgres store tests are skipped unless DATABASE_URL is set
 npm run typecheck
 npm run office       # serve the 3D office prototype, then open the printed URL
+npm run eval -- 10   # run the live test-team goal 10 times on qwen3:8b (needs Ollama) and write a report to docs/runs/
 ```
 
 To run the server (no database server needed; the event log is a SQLite file at `./data/company.db`):

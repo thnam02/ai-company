@@ -41,6 +41,8 @@ apps/server/          server (done): SQLite/Postgres event store, CEO HTTP API, 
   src/boot.ts         env config, store selection, boot sequence, starts agents unless AGENTS=off
   src/sqlite-checkpoint-store.ts agent checkpoints in DATA_DIR/agents.db
   src/run-report.ts   run report (plans, reviews, tokens, time) built from the event log
+  src/eval.ts         team-eval judge: pass/fail and failure category of one live run
+  scripts/eval-team.ts runs the live test-team goal N times and writes docs/runs/<date>-eval-<model>.md
   config/company.json tools, tiers, limits, agent roster, model options (CEO config)
   config/test-team.json the M3 test team (Ava, Kai, Zara, Rex on ollama:qwen3:8b)
 packages/agents/      agent runtime (M3): models, role loops — talks to the company only via AgentPort
@@ -70,6 +72,7 @@ Planned (see roadmap): `apps/desktop` (Electron, M9).
 - `npm run typecheck` — `tsc` strict type check
 - `CEO_TOKEN=<16+ chars> npm run server` — start the server on `127.0.0.1:4100`. No database server needed: the event log is SQLite at `DATA_DIR/company.db` (default `<repo>/data`, git-ignored). Set `DATABASE_URL` (and optionally `DB_SCHEMA`) to use Postgres instead. Agents start too (set `AGENTS=off` to skip them); they need Ollama at `OLLAMA_URL`, default `http://127.0.0.1:11434`; their files go to `WORKSPACE_DIR` (default `<repo>/workspace`). Set `ANTHROPIC_API_KEY` to allow `claude:` models.
 - `OLLAMA_URL=http://127.0.0.1:11434 node --test apps/server/test/live.test.ts` — the M3b acceptance test against a real model (`LIVE_MODEL`, default `qwen3:8b`; `RUN_REPORT=<file>` appends run reports; `LIVE_VERBOSE=1` prints agent logs). Skipped in `npm test` unless `OLLAMA_URL` is set; it takes tens of minutes.
+- `npm run eval [N]` — run the live test-team goal N times (default 10) on `LIVE_MODEL` (default `qwen3:8b`) at `OLLAMA_URL` and write a report to `docs/runs/`; per-run logs go to `data/eval/`. About 10 minutes per run on the reference Mac.
 - `npm run office` — serve the 3D office prototype
 
 ## Conventions

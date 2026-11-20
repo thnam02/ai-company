@@ -135,6 +135,22 @@ Round 2 (manual comparison, not required for M3): the same goal with Ava and Rex
   - Kill switch: it holds checks too.
 - [x] 32 new tests: 216 in total without Postgres, 231 with (core 71, agents 18, gateway 42, server 85 without Postgres). The key guards are mutation-checked. Live on `qwen3:8b` the gates worked in all three goal runs: two check failures were sent back and fixed, and every verdict was computed from the rubric. The goal test passed once. Two runs on the final code failed on model output: a plan without the email's dependency, and an email task submitted without its `email.send` action. Impossible criteria escalated ([run report](runs/2026-11-20-qwen3-8b.md#m5-checks-and-rubric-reviews))
 
+## [ ] M5b · Task contracts and the team eval
+
+The two failed M5 live runs were planning and protocol failures, not truncation: run 2's plan left out the email's dependency on the brief, and in run 3 the email task was submitted without its `email.send` action and passed review. Token totals rule truncation out for both (Ava's one planning call used 1,671 tokens; all five of Zara's calls together used 5,707, while one cut prompt alone reports about 6,144). Per-call logs were not kept, so this change logs every call.
+
+- [x] Task contracts in the plan: `inputs`, `outputs` and `finalAction` per task. A tool that needs approval must be the task's declared `finalAction`; outputs have one producer; inputs must exist in the workspace or be another task's output
+- [x] A dependency the plan left out is added from inputs and outputs (`plan.dependency_added`)
+- [x] `submitForReview` refuses a submission whose `finalAction` is missing or uses another tool than planned, with the reason, without escalating (`task.contract_failed`); declared outputs are checked to exist (`outputs.exist`)
+- [x] A goal finishes (`goal.completed`, status `done`) only when every task is finished, every released action succeeded and every planned approval-needing action reached the CEO; otherwise it escalates
+- [x] `files.read` of another task's declared output is denied until that task is done
+- [x] The planner's JSON schema requires `inputs`, `outputs` and `finalAction`; its prompt lists the workspace files; the worker's `submit_work` requires the planned action
+- [x] Every model call logs counted vs sent prompt tokens against `numCtx` and flags likely truncation (`ModelCallInfo`, `onModelCall`)
+- [x] Team eval script (`npm run eval`) with failure categories, tokens, time and peak prompt size
+- [x] Hardened after review: malformed plans are rejected instead of crashing the server; paths are compared ignoring case and Unicode form (macOS); a `finalAction` must need approval; outputs in `outbox/`, folders and a doubled `workspace/` prefix are refused at planning (the first live run of this change planned the email as `workspace/outbox/launch-email.md`); the goal waits for released actions and escalates if one fails; cancelled tasks close the goal; measuring a model call can never stop it being recorded
+- [x] 34 new tests (250 in total without Postgres): core 82, agents 23, gateway 46, server 99 without Postgres. Every new guard is mutation-checked
+- [ ] Eval: 10 runs of the test-team goal on `qwen3:8b`
+
 ## [ ] M6 · 3D office on real data (`apps/office`)
 
 - [ ] Replace the simulation with the WebSocket event stream from M2
