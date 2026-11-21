@@ -8,6 +8,7 @@ import type {
   Submission,
   Task,
   TaskState,
+  TokenSplit,
 } from '@ai-company/core';
 import type { JsonSchema } from './model.ts';
 
@@ -50,8 +51,8 @@ export interface AgentPort {
   view(): Promise<CompanyView>;
   submitPlan(goalId: string, orchestratorId: string, plan: PlanTask[]): Promise<Result<Task[]>>;
   start(taskId: string, agentId: string): Promise<Result<TaskState>>;
-  recordStep(taskId: string, agentId: string, tokens: number): Promise<Result<TaskState>>;
-  recordGoalStep(goalId: string, agentId: string, tokens: number): Promise<Result<true>>;
+  recordStep(taskId: string, agentId: string, tokens: number, split?: TokenSplit): Promise<Result<TaskState>>;
+  recordGoalStep(goalId: string, agentId: string, tokens: number, split?: TokenSplit): Promise<Result<true>>;
   /** Runs a tool through the gateway; the value is the tool's output for the model. */
   callTool(taskId: string, agentId: string, tool: string, input: unknown): Promise<Result<string>>;
   submitForReview(taskId: string, agentId: string, submission: Submission): Promise<Result<TaskState>>;

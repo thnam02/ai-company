@@ -361,6 +361,25 @@ describe('goal steps: orchestrator and reviewer turns are recorded', () => {
     assert.match((engine.recordGoalStep(goal.id, 'ava', -1) as any).error, /non-negative/);
   });
 
+  test('a step can say how its tokens split into prompt and output, for pricing (M6)', () => {
+    const { engine, options } = makeCompany();
+    const goal = must(engine.createGoal('Ship it', 100_000));
+    must(engine.recordGoalStep(goal.id, 'ava', 1_200, { input: 1_000, output: 200 }));
+    assert.deepEqual(engine.store.all().at(-1)!.data, { tokens: 1_200, input: 1_000, output: 200 });
+    const { task: t } = startedTask(engine);
+    must(engine.recordStep(t.id, 'kai', 500, { input: 450, output: 50 }));
+    assert.deepEqual(engine.store.all().at(-1)!.data, { tokens: 500, input: 450, output: 50 });
+    // A split that does not add up, or is not made of counts, is refused and nothing is recorded.
+    const size = engine.store.size;
+    assert.match((engine.recordStep(t.id, 'kai', 500, { input: 400, output: 50 }) as any).error, /split \(400 \+ 50\) must add up to tokens \(500\)/);
+    assert.match((engine.recordGoalStep(goal.id, 'ava', 10, { input: -1, output: 11 }) as any).error, /split must be non-negative counts/);
+    assert.match((engine.recordGoalStep(goal.id, 'ava', 10, { input: '5', output: 5 } as any) as any).error, /split must be non-negative counts/);
+    assert.equal(engine.store.size, size);
+    const rebuilt = WorkflowEngine.fromEvents(engine.store.all(), { policy: options.policy, now: options.now });
+    assert.deepEqual(rebuilt.listGoals(), engine.listGoals());
+    assert.deepEqual(rebuilt.listTasks(), engine.listTasks());
+  });
+
   test('planning that exhausts the budget escalates the goal', () => {
     const { engine } = makeCompany();
     const goal = must(engine.createGoal('Ship it', 1_000));

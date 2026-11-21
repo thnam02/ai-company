@@ -13,6 +13,7 @@ import type {
   RiskTier,
   Task,
   TaskState,
+  TokenSplit,
 } from './types.ts';
 import { fail, ok } from './types.ts';
 import { canTransition, isTerminal } from './state-machine.ts';
@@ -417,20 +418,23 @@ export class WorkflowEngine {
    * CEO or a limit stopped it mid-call) is still charged, as `task.usage`,
    * but is not a step and the call fails.
    */
-  recordStep(taskId: string, agentId: string, tokens: number): Result<TaskState> {
+  recordStep(taskId: string, agentId: string, tokens: number, split?: TokenSplit): Result<TaskState> {
     const t = this.tasks.get(taskId);
     if (!t) return fail(`unknown task "${taskId}"`);
     if (t.ownerId !== agentId) return fail('only the task owner can record steps');
     if (!Number.isFinite(tokens) || tokens < 0) return fail('tokens must be a non-negative number');
+    const splitError = checkSplit(tokens, split);
+    if (splitError) return fail(splitError);
+    const data = split ? { tokens, input: split.input, output: split.output } : { tokens };
     if (t.state !== 'working') {
       if (tokens > 0) {
-        this.emit('task.usage', { goalId: t.goalId, taskId, agentId, data: { tokens } });
+        this.emit('task.usage', { goalId: t.goalId, taskId, agentId, data });
         this.enforceGoalBudget(t.goalId);
       }
       return fail(`task is ${t.state}, not working`);
     }
 
-    this.emit('task.step', { goalId: t.goalId, taskId, agentId, data: { tokens } });
+    this.emit('task.step', { goalId: t.goalId, taskId, agentId, data });
 
     if (t.steps > this.limits.maxSteps) this.escalateInternal(t, `step limit (${this.limits.maxSteps}) exceeded`);
     else if (t.tokens > this.limits.maxTokensPerTask) this.escalateInternal(t, `token limit (${this.limits.maxTokensPerTask}) exceeded`);
@@ -446,14 +450,16 @@ export class WorkflowEngine {
    * charged to the goal budget. Real usage is always recorded; the budget
    * is enforced afterwards.
    */
-  recordGoalStep(goalId: string, agentId: string, tokens: number): Result<true> {
+  recordGoalStep(goalId: string, agentId: string, tokens: number, split?: TokenSplit): Result<true> {
     const goal = this.goals.get(goalId);
     if (!goal) return fail(`unknown goal "${goalId}"`);
     const agent = this.agents.get(agentId);
     if (!agent) return fail(`unknown agent "${agentId}"`);
     if (agent.kind === 'worker') return fail('workers record steps on their task');
     if (!Number.isFinite(tokens) || tokens < 0) return fail('tokens must be a non-negative number');
-    this.emit('goal.step', { goalId, agentId, data: { tokens } });
+    const splitError = checkSplit(tokens, split);
+    if (splitError) return fail(splitError);
+    this.emit('goal.step', { goalId, agentId, data: split ? { tokens, input: split.input, output: split.output } : { tokens } });
     this.enforceGoalBudget(goalId);
     return ok(true);
   }
@@ -1128,4 +1134,13 @@ function attemptsOf(r: { attempts?: unknown }): { attempts?: number } {
 
 function toAction(fa: FinalAction | null): ProposedAction | null {
   return fa ? { tool: fa.tool, input: fa.input, idempotencyKey: fa.idempotencyKey } : null;
+}
+
+/** Why a token split cannot be recorded, or null if it is absent or adds up. */
+function checkSplit(tokens: number, split: TokenSplit | undefined): string | null {
+  if (split === undefined) return null;
+  const count = (n: unknown) => typeof n === 'number' && Number.isFinite(n) && n >= 0;
+  if (!split || typeof split !== 'object' || !count(split.input) || !count(split.output)) return 'split must be non-negative counts';
+  if (split.input + split.output !== tokens) return `split (${split.input} + ${split.output}) must add up to tokens (${tokens})`;
+  return null;
 }

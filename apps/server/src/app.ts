@@ -2,7 +2,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { fail, normalizePath, ok, type Outcome, type PlanTask, type Resolution, type Result, type ReviewVerdict, type Submission, type TaskState, type WorkflowEngine } from '@ai-company/core';
+import { fail, normalizePath, ok, type Outcome, type PlanTask, type Resolution, type Result, type ReviewVerdict, type Submission, type TaskState, type TokenSplit, type WorkflowEngine } from '@ai-company/core';
 import type { AgentPort, AgentView, CompanyView, ToolAccess } from '@ai-company/agents';
 import { ToolGateway, ToolRegistry, checkSubmission, fingerprint, type CheckSettings, type CredentialStore, type GatewayOptions, type ToolSettings, type Workspace } from '@ai-company/gateway';
 import type { DurableEventStore } from './durable-store.ts';
@@ -171,8 +171,8 @@ export function createCompanyServer(options: ServerOptions): CompanyServer {
         });
       }),
     start: (taskId: string, agentId: string) => run(() => engine.start(taskId, agentId)),
-    recordStep: (taskId: string, agentId: string, tokens: number) => run(() => engine.recordStep(taskId, agentId, tokens)),
-    recordGoalStep: (goalId: string, agentId: string, tokens: number) => run(() => engine.recordGoalStep(goalId, agentId, tokens)),
+    recordStep: (taskId: string, agentId: string, tokens: number, split?: TokenSplit) => run(() => engine.recordStep(taskId, agentId, tokens, split)),
+    recordGoalStep: (goalId: string, agentId: string, tokens: number, split?: TokenSplit) => run(() => engine.recordGoalStep(goalId, agentId, tokens, split)),
     callTool: (taskId: string, agentId: string, tool: string, input: unknown) => gateway.call(taskId, agentId, tool, input),
     submitForReview: async (taskId: string, agentId: string, submission: Submission): Promise<Result<TaskState>> => {
       const r = await run(() => engine.submitForReview(taskId, agentId, submission));

@@ -130,3 +130,5 @@ export function parseModelRef(ref: string): ModelRef | null {
 }
 
 export const totalTokens = (u: Usage): number => u.inputTokens + u.outputTokens;
+/** The same usage as prompt and output counts, recorded so cost can be priced per kind. */
+export const tokenSplit = (u: Usage): { input: number; output: number } => ({ input: u.inputTokens, output: u.outputTokens });

@@ -22,6 +22,12 @@ export type TaskState =
  */
 export type RiskTier = 0 | 1 | 2 | 3;
 
+/** How one model turn's tokens split into prompt (input) and output, so a price per kind can be applied (M6). */
+export interface TokenSplit {
+  input: number;
+  output: number;
+}
+
 /** What kind of agent this is. Only workers may call real-world tools or own tasks. */
 export type AgentKind = 'orchestrator' | 'worker' | 'reviewer';
 

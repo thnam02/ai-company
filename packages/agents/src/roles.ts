@@ -1,7 +1,7 @@
 import type { Goal, PlanTask, RubricItem, Task } from '@ai-company/core';
 import type { CheckpointStore } from './checkpoints.ts';
 import { PLAN_SCHEMA, VERDICT_SCHEMA, feedbackMessage, newFenceTag, plannerPrompt, reviewerPrompt, roleMemory, workerSystem, workerTask } from './context.ts';
-import { contextUse, totalTokens, type ChatMessage, type ChatResult, type ModelCallInfo, type ModelOptions, type ModelProvider, type ToolCall, type ToolDefinition } from './model.ts';
+import { contextUse, tokenSplit, totalTokens, type ChatMessage, type ChatResult, type ModelCallInfo, type ModelOptions, type ModelProvider, type ToolCall, type ToolDefinition } from './model.ts';
 import type { AgentPort, AgentView, CompanyView, ToolInfo } from './port.ts';
 
 /** The model an agent runs on, resolved from its "<provider>:<model>" ref. */
@@ -51,7 +51,7 @@ export async function runPlanner(ctx: RoleContext, goal: Goal, view: CompanyView
   for (;;) {
     if (!(await mayWork(ctx))) return progress;
     const result = await chat(ctx, { role: 'plan', goalId: goal.id }, messages, undefined, PLAN_SCHEMA);
-    const recorded = await ctx.port.recordGoalStep(goal.id, ctx.agent.id, totalTokens(result.usage));
+    const recorded = await ctx.port.recordGoalStep(goal.id, ctx.agent.id, totalTokens(result.usage), tokenSplit(result.usage));
     if (!recorded.ok) {
       ctx.log(`${ctx.agent.name} could not record a planning turn: ${recorded.error}`);
       return progress;
@@ -135,7 +135,7 @@ export async function runWorker(ctx: RoleContext, task: Task, view: CompanyView)
     task = current;
 
     const result = await chat(ctx, { role: 'work', goalId: task.goalId, taskId: task.id }, messages, definitions);
-    const stepped = await port.recordStep(task.id, agent.id, totalTokens(result.usage));
+    const stepped = await port.recordStep(task.id, agent.id, totalTokens(result.usage), tokenSplit(result.usage));
     if (!stepped.ok) {
       ctx.log(`${agent.name} could not record a step: ${stepped.error}`);
       return progress;
@@ -328,7 +328,7 @@ export async function runReviewer(ctx: RoleContext, task: Task): Promise<Progres
   for (let attempt = 0; attempt < 3; attempt++) {
     if (!(await mayWork(ctx))) return false;
     const result = await chat(ctx, { role: 'review', goalId: task.goalId, taskId: task.id }, messages, undefined, VERDICT_SCHEMA);
-    const recorded = await ctx.port.recordGoalStep(task.goalId, ctx.agent.id, totalTokens(result.usage));
+    const recorded = await ctx.port.recordGoalStep(task.goalId, ctx.agent.id, totalTokens(result.usage), tokenSplit(result.usage));
     if (!recorded.ok) return false;
     const v = parseJson(result.text);
     const rubric = v ? toRubric(task.acceptanceCriteria, v.criteria) : 'Answer only with JSON matching the schema.';
