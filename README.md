@@ -8,9 +8,9 @@ The core rule: **LLMs propose, deterministic code decides.** Agents can't change
 
 | Part | Where | Status |
 | --- | --- | --- |
-| Control plane: workflow engine, policy, limits, event log | `packages/core` | ✅ Done, 85 tests |
+| Control plane: workflow engine, policy, limits, event log | `packages/core` | ✅ Done, 89 tests |
 | 3D office UI | `apps/office` | 🟡 Prototype with simulated agents |
-| Server, SQLite or Postgres, WebSocket | `apps/server` | ✅ Done, 115 tests (100 without Postgres) |
+| Server, SQLite or Postgres, WebSocket | `apps/server` | ✅ Done, 116 tests (101 without Postgres) |
 | Agent runtime: orchestrator, workers, reviewer on Ollama or Claude models | `packages/agents` | ✅ Done, 27 tests plus end-to-end server tests with scripted models (M3a); the test team passes live on `qwen3:8b` (M3b) |
 | Tool gateway: runs every tool after the engine allows it, records results, holds credentials, timeouts, retries, rate limits | `packages/gateway` | ✅ Done, 46 tests (M4, M5) |
 | Reviewer rubric and automated checks (content, email) before review | `packages/gateway`, `packages/agents` | ✅ Done (M5); code checks come with M7 |

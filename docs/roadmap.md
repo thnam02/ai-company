@@ -149,14 +149,15 @@ The two failed M5 live runs were planning and protocol failures, not truncation:
 - [x] Team eval script (`npm run eval`) with failure categories, tokens, time and peak prompt size
 - [x] Hardened after review: malformed plans are rejected instead of crashing the server; paths are compared ignoring case and Unicode form (macOS); a `finalAction` must need approval; outputs in `outbox/`, folders and a doubled `workspace/` prefix are refused at planning (the first live run of this change planned the email as `workspace/outbox/launch-email.md`); the goal waits for released actions and escalates if one fails; cancelled tasks close the goal; measuring a model call can never stop it being recorded
 - [x] Hardened after review of the eval fixes: an exact self-check copy always counts as itself and alike criteria are never guessed between; a mention-based dependency only points to an earlier task in the plan; plans have at most 50 tasks and the graph walks are bounded
-- [x] 42 new tests (258 in total without Postgres): core 85, agents 27, gateway 46, server 100 without Postgres. Every new guard and eval fix is mutation-checked
+- [x] Eval run-4 fix: a task with a `finalAction` starts after every task listed before it (its new `after` list, done or cancelled, recorded as `plan.dependency_added` with `via: "order"`; cancelling an unrelated earlier task never blocks it), and acceptance criteria that ask for a file in `outbox/` are refused at planning with a hint to judge the content; the planner prompt says to list the sending task last
+- [x] 47 new tests (263 in total without Postgres): core 89, agents 27, gateway 46, server 101 without Postgres. Every new guard and eval fix is mutation-checked
 - [x] First eval on `qwen3:8b`: 4 of 9 runs passed (the 10th was stopped). No prompt was truncated (peak 3,558 of 12,288 tokens). The failures were traced to our code and fixed ([report](runs/2026-11-20-eval-qwen3-8b.md)):
   - the email check refused a link to `brief.md` without saying what to do instead (runs 3, 9);
   - the self-check matched criteria by exact text, so a "≤" sent good work back until the loop detector escalated it (run 5);
   - the budget error gave a target that moved with every re-plan (run 8);
   - an output hint pointed at the outbox, and a re-plan that dropped the email's inputs lost the dependency on the brief (run 6): dependencies are now also inferred from file names in titles and criteria;
   - the prompt-size estimate left out earlier tool-call arguments
-- [x] Eval after the fixes: 4 of 5 runs passed on `qwen3:8b` (median 4.3 min, 11,710 tokens; peak prompt 2,312 of 12,288). None of the fixed failures came back. The one failure finished the goal correctly, but the plan built the email from the notes instead of the brief, so nothing made it wait for the brief ([report](runs/2026-11-21-eval-qwen3-8b.md)). Open: plan quality, e.g. criteria that point into `outbox/`, or a "then" in the goal with no dependency
+- [x] Eval after the fixes: 4 of 5 runs passed on `qwen3:8b` (median 4.3 min, 11,710 tokens; peak prompt 2,312 of 12,288). None of the fixed failures came back. The one failure finished the goal correctly, but the plan built the email from the notes instead of the brief, so nothing made it wait for the brief ([report](runs/2026-11-21-eval-qwen3-8b.md)). Fixed since: both causes (see the run-4 fix above). Not yet re-run live
 
 ## [ ] M6 · 3D office on real data (`apps/office`)
 
