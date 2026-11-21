@@ -168,7 +168,8 @@ The two failed M5 live runs were planning and protocol failures, not truncation:
 - [x] Agent inspector shows real logs, tokens and cost: activity lines from the event log, tokens split into prompt and output (now recorded per model turn), and cost from a new `pricing` config (local models $0; unpriced models are said to be unpriced)
 - [x] Checked live on `qwen3:8b`: a goal from the office was planned, kicked off, worked, reviewed and reached the approval inbox, and survived a server restart
 - [x] Hardened after review: the inbox keeps arrival order and its buttons wait a moment after it changes, so a click never lands on a card that just moved; typed notes survive updates; an email approval shows every field it will send; no WebGL shows a message instead of a blank page
-- [x] 18 new tests (283 in total without Postgres): core 90, agents 29, gateway 46, server 108 without Postgres, office 10
+- [x] Checked every control live on `qwen3:8b`: sign-in (a wrong token is refused), goal from the form, pause and resume an agent, the kill switch, retry, reassign and cancel of escalated tasks, reject with a note (the worker gets it as feedback), server restart and a reset log. Two gaps found and fixed: the office did not reconnect by itself after the server was down (it now retries until the server is back), and an escalated goal stayed in the inbox for ever (the CEO can now close it: `closeGoal`, `POST /goals/:id/close`). Approving an action was left to the CEO
+- [x] 22 new tests (287 in total without Postgres): core 91, agents 29, gateway 46, server 110 without Postgres, office 11
 
 ## [ ] M7 · More departments
 

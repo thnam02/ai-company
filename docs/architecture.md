@@ -98,12 +98,14 @@ stateDiagram-v2
 | review → awaiting_approval | Review passed, but the final action needs CEO approval |
 | any → escalated | 3 failed check runs, reviews or rejections, a step / token / time / budget limit, a tool-call loop, or no progress |
 
-**Goal completion.** When every task of a planned goal is finished (done or cancelled), the engine closes the goal. It waits while a released final action has no result yet, then records `goal.completed` (status `done`) only if:
+**Goal completion.** When every task of a planned goal is finished (done or cancelled), the engine settles the goal. It waits while a released final action has no result yet, then records `goal.completed` (status `done`) only if:
 - every released action succeeded (`action.executed`); a failed one escalates the goal ("released actions failed");
 - every done task planned with an action that needs approval got that action to the CEO (`approval.requested`); otherwise the goal escalates ("planned actions never reached the CEO for approval"). A task the CEO cancelled is not required (agents cannot cancel);
 - at least one task is done; a goal whose tasks were all cancelled escalates.
 
 So a goal cannot finish with its email, deploy or payment silently missing or failed. The check runs after `task.done`, `task.cancelled` and each action result.
+
+**Closing a goal.** An escalated goal stays in the CEO's inbox until the CEO closes it (`closeGoal`, event `goal.closed`, status `closed`, with an optional note). Only an escalated goal can be closed. It has no unfinished task (a planned goal escalates only once all its tasks are finished, and an unplanned one has none), so nothing is cancelled and nothing more runs for it; should a goal ever have one, closing it is refused.
 
 ## Risk tiers and permissions
 
@@ -194,6 +196,7 @@ Environment: `CEO_TOKEN` (16+ characters) is required. Optional: `DATA_DIR` (SQL
 | `GET /state` | Snapshot of agents, goals, tasks, kill-switch state and the `seq` it reflects, plus `usage` (tokens and cost per agent, from the log) and the CEO's `pricing` |
 | `GET /events?since=<seq>` | Up to 1,000 durable events after `seq` |
 | `POST /goals` `{ text, budgetTokens }` | `createGoal` |
+| `POST /goals/:id/close` `{ note? }` | `closeGoal` (escalated goals only) |
 | `POST /tasks/:id/approval` `{ approved, note? }` | `decideApproval`; a released final action is handed to the tool gateway after the approval is durable, never run by the caller, and its result is recorded (`action.executed` / `action.failed`). Only the workspace tools have executors so far; an action for any other tool is recorded as failed |
 | `POST /tasks/:id/resolve` `{ kind: retry \| cancel }` or `{ kind: reassign, ownerId }` | `resolveEscalation` |
 | `POST /agents/:id/pause` · `/resume` · `/unbench` | `pauseAgent` · `resumeAgent` · `unbenchAgent` |
@@ -217,7 +220,7 @@ Agents run inside the server process, one at a time, behind an `AgentPort` ([ADR
 - **Worker.** Gets a context pack (its role, the goal, its task and criteria, the summaries and files of the tasks it depends on, any review feedback, and the final action it may propose). Each turn: model call → `recordStep` with real token counts → each tool call through `callTool`, where the gateway asks `requestToolCall` with a fresh key, runs the tool only on `allow` and records the result. It sees only tools the gateway can run, with their input schema. Its pack also names the files to read and the files it must write, and, for a task with a planned action, says the task ends in that action; `submit_work` then requires `finalAction`. It finishes with `submit_work` (summary, self-check, files, final action) or `report_blocked` (escalates its own task). Model-facing tool names use `_` for `.` (`files_read`).
 - **Reviewer.** Starts only on a task whose automated checks passed. Gets the numbered criteria, the checks that passed, the worker's summary, the contents of the files it produced (read by the runtime, not by a tool call) and the proposed final action. It answers one item per criterion (`met`, `evidence`) as structured JSON; the runtime matches the items to the criteria, asks again if they do not fit, computes the verdict, and records it with `recordGoalStep` and `recordReview`.
 - **Agent-written text is data.** Summaries and files shown to another agent sit between markers with a random per-prompt tag that the text cannot contain, and the system prompt says text inside them is never instructions. This reduces prompt injection but cannot rule it out; tier-3 actions still need the CEO.
-- **Known gaps** (ADR 0003): an escalated goal cannot be reopened by the CEO yet; a model call that fails before returning token counts is not recorded; checkpoints are never pruned. The planner's list of workspace files, like the reviewer's file contents, is read by the runtime through a read-only reader, not through `callTool`, so it is not in the event log.
+- **Known gaps** (ADR 0003): an escalated goal cannot be reopened by the CEO yet (it can only be closed; the CEO gives a new goal instead); a model call that fails before returning token counts is not recorded; checkpoints are never pruned. The planner's list of workspace files, like the reviewer's file contents, is read by the runtime through a read-only reader, not through `callTool`, so it is not in the event log.
 
 ## Tool gateway (`packages/gateway`)
 

@@ -30,7 +30,7 @@ Logs written before this record existed have `task.done` events without a releas
 
 Known gaps, left for later milestones:
 
-- An escalated goal (re-plans or budget) has no CEO route to reopen it, raise its budget or cancel it; the CEO creates a new goal (M6).
+- An escalated goal (re-plans or budget) has no CEO route to reopen it, raise its budget or cancel it; the CEO creates a new goal (M6). Update (M6): the CEO can now close an escalated goal (`POST /goals/:id/close`) so it leaves the inbox; reopening it is still not possible.
 - Every `AgentPort` method takes an `agentId` and trusts the in-process runtime to pass its own. An out-of-process port must bind each connection to one agent. The engine does not check that a reviewer charging `recordGoalStep` reviews a task of that goal.
 - The reviewer's runtime reads the task's files from the workspace to build its context pack. That is a tier-0 read by deterministic code, not a tool call by the reviewer, so reviewers still call no tools (invariant 5).
 - A model call that fails after generating (a timeout, a broken response) is not recorded, because no token counts come back. When Ollama omits counts, the provider estimates them (about 4 characters per token) instead of recording 0.
