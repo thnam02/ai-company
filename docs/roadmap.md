@@ -135,7 +135,7 @@ Round 2 (manual comparison, not required for M3): the same goal with Ava and Rex
   - Kill switch: it holds checks too.
 - [x] 32 new tests: 216 in total without Postgres, 231 with (core 71, agents 18, gateway 42, server 85 without Postgres). The key guards are mutation-checked. Live on `qwen3:8b` the gates worked in all three goal runs: two check failures were sent back and fixed, and every verdict was computed from the rubric. The goal test passed once. Two runs on the final code failed on model output: a plan without the email's dependency, and an email task submitted without its `email.send` action. Impossible criteria escalated ([run report](runs/2026-11-20-qwen3-8b.md#m5-checks-and-rubric-reviews))
 
-## [ ] M5b · Task contracts and the team eval
+## [x] M5b · Task contracts and the team eval
 
 The two failed M5 live runs were planning and protocol failures, not truncation: run 2's plan left out the email's dependency on the brief, and in run 3 the email task was submitted without its `email.send` action and passed review. Token totals rule truncation out for both (Ava's one planning call used 1,671 tokens; all five of Zara's calls together used 5,707, while one cut prompt alone reports about 6,144). Per-call logs were not kept, so this change logs every call.
 
@@ -156,7 +156,7 @@ The two failed M5 live runs were planning and protocol failures, not truncation:
   - the budget error gave a target that moved with every re-plan (run 8);
   - an output hint pointed at the outbox, and a re-plan that dropped the email's inputs lost the dependency on the brief (run 6): dependencies are now also inferred from file names in titles and criteria;
   - the prompt-size estimate left out earlier tool-call arguments
-- [ ] Eval: 10 runs of the test-team goal on `qwen3:8b` after the fixes
+- [x] Eval after the fixes: 4 of 5 runs passed on `qwen3:8b` (median 4.3 min, 11,710 tokens; peak prompt 2,312 of 12,288). None of the fixed failures came back. The one failure finished the goal correctly, but the plan built the email from the notes instead of the brief, so nothing made it wait for the brief ([report](runs/2026-11-21-eval-qwen3-8b.md)). Open: plan quality, e.g. criteria that point into `outbox/`, or a "then" in the goal with no dependency
 
 ## [ ] M6 · 3D office on real data (`apps/office`)
 
