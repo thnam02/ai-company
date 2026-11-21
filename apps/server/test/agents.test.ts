@@ -344,7 +344,7 @@ describe('task contracts: inputs, outputs and the planned action', () => {
     assert.equal(email.state, 'awaiting_approval');
     // Every model turn records its prompt/output split (M6 pricing).
     const steps = t.engine.store.all().filter((e) => e.type === 'task.step' || e.type === 'goal.step');
-    assert.ok(steps.length >= 4 && steps.every((e) => Number.isInteger(e.data.input) && Number.isInteger(e.data.output) && e.data.input + e.data.output === e.data.tokens));
+    assert.ok(steps.length >= 4 && steps.every(({ data: d }: any) => Number.isInteger(d.input) && Number.isInteger(d.output) && d.input + d.output === d.tokens));
 
     // Zara was told the plan made the action her job, and submit_work required it.
     assert.match(text(t.models.zara, 0), /This task ends in an action: call submit_work with finalAction \{"tool": "email.send"/);

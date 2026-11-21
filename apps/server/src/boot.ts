@@ -163,6 +163,7 @@ export async function boot(config: BootConfig, hooks: BootHooks = {}): Promise<R
       toolSettings: company.toolSettings,
       workspace,
       checks: company.checks,
+      pricing: company.pricing,
       log,
       onFatal: hooks.onFatal ?? (() => process.exit(1)),
     });

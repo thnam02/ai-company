@@ -1,4 +1,5 @@
 {
+  "pricing": { "ollama": { "input": 0, "output": 0 } },
   "tools": [
     { "name": "files.read", "tier": 0, "description": "Read a file in the workspace, or list a folder" },
     { "name": "files.write", "tier": 1, "description": "Create or replace a file in the workspace" },

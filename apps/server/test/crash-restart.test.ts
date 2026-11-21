@@ -10,6 +10,9 @@ import type { DurableEventStore } from '../src/durable-store.ts';
 import { PostgresEventStore } from '../src/pg-event-store.ts';
 import { SqliteEventStore } from '../src/sqlite-event-store.ts';
 import { snapshot } from '../src/app.ts';
+
+/** /state minus the usage view (derived from the log too; `after` equals `before` checks it survives a restart). */
+const engineState = ({ usage: _usage, pricing: _pricing, ...rest }: any) => rest;
 import { buildPolicy } from '../src/company.ts';
 import { DATABASE_URL, freshSchema, skipWithoutDb } from './pg-helpers.ts';
 import { TEST_CONFIG, allMet, must, registerTestAgents } from './helpers.ts';
@@ -170,7 +173,7 @@ for (const backend of backends) {
 
       // The log alone reproduces that state, and idempotency keys survive restarts.
       const check = await replay();
-      assert.deepEqual(json(snapshot(check.engine)), final);
+      assert.deepEqual(json(snapshot(check.engine)), engineState(final));
       assert.equal(must(check.engine.requestToolCall(build.id, 'kai', { tool: 'repo.read', input: { path: 'other' }, idempotencyKey: 'read-1' })).kind, 'duplicate');
       assert.equal(check.engine.decideApproval(mail.id, { approved: true }).ok, false);
       await check.store.close({ flush: false });
@@ -210,7 +213,7 @@ for (const backend of backends) {
       for (const id of acked) assert.ok(goalIds.has(id), `acknowledged goal ${id} was lost`);
 
       const check = await replay();
-      assert.deepEqual(json(snapshot(check.engine)), state);
+      assert.deepEqual(json(snapshot(check.engine)), engineState(state));
       assert.deepEqual(check.store.all().map((e) => e.seq), Array.from({ length: check.store.size }, (_, i) => i + 1));
       await check.store.close({ flush: false });
     });

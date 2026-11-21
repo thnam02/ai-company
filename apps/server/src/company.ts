@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { parsePricing, type Pricing } from './usage.ts';
 import {
   DEFAULT_LIMITS,
   PolicyEngine,
@@ -34,6 +35,8 @@ export interface CompanyConfig {
   toolSettings: Record<string, Partial<ToolSettings>>;
   /** Rules for the automated checks of submissions (gate 3). */
   checks: CheckSettings;
+  /** USD per million prompt/output tokens, by "<provider>:<model>" or "<provider>". Shown as cost in the office (M6). */
+  pricing: Pricing;
 }
 
 const wholeNumber = (v: unknown, min: number, max: number) => Number.isInteger(v) && (v as number) >= min && (v as number) <= max;
@@ -199,7 +202,7 @@ export function parseCompanyConfig(raw: unknown): CompanyConfig {
     }
   }
 
-  const config: CompanyConfig = { tools, autoApproveTier2: [...autoApproveTier2], limits, agents, modelOptions, roleNotes, toolSettings, checks: parseChecks(c.checks) };
+  const config: CompanyConfig = { tools, autoApproveTier2: [...autoApproveTier2], limits, agents, modelOptions, roleNotes, toolSettings, checks: parseChecks(c.checks), pricing: parsePricing(c.pricing) };
   buildPolicy(config); // throws on duplicate tools or a bad auto-approve entry
   return config;
 }

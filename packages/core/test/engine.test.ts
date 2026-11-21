@@ -375,6 +375,11 @@ describe('goal steps: orchestrator and reviewer turns are recorded', () => {
     assert.match((engine.recordGoalStep(goal.id, 'ava', 10, { input: -1, output: 11 }) as any).error, /split must be non-negative counts/);
     assert.match((engine.recordGoalStep(goal.id, 'ava', 10, { input: '5', output: 5 } as any) as any).error, /split must be non-negative counts/);
     assert.equal(engine.store.size, size);
+    // A turn that ends after its task was stopped is charged as task.usage, with its split.
+    must(engine.cancelTask(t.id, 'not needed'));
+    assert.equal((engine.recordStep(t.id, 'kai', 300, { input: 280, output: 20 }) as any).ok, false);
+    assert.deepEqual(engine.store.all().at(-1)!.type, 'task.usage');
+    assert.deepEqual(engine.store.all().at(-1)!.data, { tokens: 300, input: 280, output: 20 });
     const rebuilt = WorkflowEngine.fromEvents(engine.store.all(), { policy: options.policy, now: options.now });
     assert.deepEqual(rebuilt.listGoals(), engine.listGoals());
     assert.deepEqual(rebuilt.listTasks(), engine.listTasks());

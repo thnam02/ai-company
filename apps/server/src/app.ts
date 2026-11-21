@@ -7,6 +7,7 @@ import type { AgentPort, AgentView, CompanyView, ToolAccess } from '@ai-company/
 import { ToolGateway, ToolRegistry, checkSubmission, fingerprint, type CheckSettings, type CredentialStore, type GatewayOptions, type ToolSettings, type Workspace } from '@ai-company/gateway';
 import type { DurableEventStore } from './durable-store.ts';
 import { attachEventStream, type EventStream } from './stream.ts';
+import { UsageTally, type Pricing } from './usage.ts';
 
 export interface ServerOptions {
   engine: WorkflowEngine;
@@ -36,6 +37,8 @@ export interface ServerOptions {
   maxBodyBytes?: number;
   /** WebSocket ping interval used to drop dead clients. Default 30 s. */
   heartbeatMs?: number;
+  /** The CEO's prices per model (USD per million tokens), for the cost shown in /state. */
+  pricing?: Pricing;
 }
 
 export interface CompanyServer {
@@ -82,6 +85,8 @@ export function createCompanyServer(options: ServerOptions): CompanyServer {
   const log = options.log ?? ((m: string) => console.error(m));
   const maxBody = options.maxBodyBytes ?? 64 * 1024;
   const tokenDigest = digest(options.ceoToken);
+  const pricing = options.pricing ?? {};
+  const usage = new UsageTally(pricing);
   let failure: Error | null = null;
 
   /** Header only, except for the stream upgrade: browsers cannot set headers on a WebSocket. */
@@ -217,7 +222,16 @@ export function createCompanyServer(options: ServerOptions): CompanyServer {
   });
 
   const routes: [string, RegExp, Handler][] = [
-    ['GET', /^\/state$/, async () => ({ body: await run(() => snapshot(engine)) })],
+    [
+      'GET',
+      /^\/state$/,
+      async () => ({
+        body: await run(() => {
+          usage.catchUp(store);
+          return { ...snapshot(engine), usage: usage.snapshot(), pricing };
+        }),
+      }),
+    ],
     [
       'GET',
       /^\/events$/,
