@@ -39,7 +39,46 @@ export interface ServerOptions {
   heartbeatMs?: number;
   /** The CEO's prices per model (USD per million tokens), for the cost shown in /state. */
   pricing?: Pricing;
+  /**
+   * The office page and its scripts (M6), by URL path. Served to anyone who
+   * can reach the server, without the token: they hold no data. Everything
+   * the page shows comes from the API, which needs the token.
+   */
+  office?: ReadonlyMap<string, OfficeFile>;
 }
+
+export interface OfficeFile {
+  body: string | Buffer;
+  type: string;
+}
+
+/**
+ * The office loads only its own files; scripts come only from this server
+ * (Three.js is served locally, no CDN), and no other origin can frame it.
+ * Inline styles are allowed (the page builds styled HTML); inline scripts are not.
+ * Older Safari does not count ws:// as 'self', so the page's own host is named
+ * for the stream too, but only when the Host header is a plain host[:port].
+ */
+function officeCsp(host: string | undefined): string {
+  const ws = host && /^[A-Za-z0-9.\-]+(:\d{1,5})?$|^\[[0-9A-Fa-f:.]+\](:\d{1,5})?$/.test(host) ? ` ws://${host} wss://${host}` : '';
+  return [
+    "default-src 'self'",
+    "script-src 'self'",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data:",
+    `connect-src 'self'${ws}`,
+    "object-src 'none'",
+    "base-uri 'none'",
+    "form-action 'none'",
+    "frame-ancestors 'none'",
+  ].join('; ');
+}
+const OFFICE_HEADERS = {
+  'x-content-type-options': 'nosniff',
+  'x-frame-options': 'DENY',
+  'referrer-policy': 'no-referrer',
+  'cache-control': 'no-cache',
+};
 
 export interface CompanyServer {
   http: Server;
@@ -303,6 +342,12 @@ export function createCompanyServer(options: ServerOptions): CompanyServer {
     const url = new URL(req.url ?? '/', 'http://localhost');
     if (url.pathname === '/health') {
       return send(res, failure ? 503 : 200, { ok: !failure });
+    }
+    const page = req.method === 'GET' || req.method === 'HEAD' ? options.office?.get(url.pathname) : undefined;
+    if (page) {
+      res.writeHead(200, { ...OFFICE_HEADERS, 'content-security-policy': officeCsp(req.headers.host), 'content-type': page.type, 'content-length': Buffer.byteLength(page.body) });
+      res.end(req.method === 'HEAD' ? undefined : page.body);
+      return;
     }
     if (!authorized(req, url)) return send(res, 401, { error: 'unauthorized' });
     if (failure) return send(res, 503, { error: 'server is restarting' });

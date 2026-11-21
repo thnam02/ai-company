@@ -1,6 +1,7 @@
 import { test, describe, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
+import http from 'node:http';
 import { WorkflowEngine, type ProposedAction } from '@ai-company/core';
 import WebSocket from 'ws';
 import { ToolRegistry, type ToolExecutor } from '@ai-company/gateway';
@@ -113,6 +114,58 @@ describe('auth', () => {
   test('a malformed path is a 400, not a 500', async () => {
     const { call } = await start();
     assert.equal((await call('POST', '/agents/%E0%A4%A/pause')).status, 400);
+  });
+});
+
+describe('the office page and usage (M6)', () => {
+  const office = new Map([
+    ['/', { body: '<!doctype html><title>Office</title>', type: 'text/html; charset=utf-8' }],
+    ['/office.js', { body: 'console.log(1)', type: 'text/javascript; charset=utf-8' }],
+  ]);
+
+  test('the page and its scripts load without the token, with headers that keep other origins out', async () => {
+    const { port, call } = await start(undefined, { office });
+    const res = await fetch(`http://127.0.0.1:${port}/`);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('content-type'), 'text/html; charset=utf-8');
+    assert.equal(await res.text(), '<!doctype html><title>Office</title>');
+    const csp = res.headers.get('content-security-policy') ?? '';
+    for (const rule of ["default-src 'self'", "script-src 'self'", "connect-src 'self'", "frame-ancestors 'none'", "base-uri 'none'", "form-action 'none'", "object-src 'none'"]) assert.ok(csp.includes(rule), rule);
+    assert.ok(csp.includes(`connect-src 'self' ws://127.0.0.1:${port} wss://127.0.0.1:${port};`), 'the stream is named for Safari');
+    // A Host that is not a plain host[:port] is never copied into the policy.
+    const odd = await new Promise<string>((resolve, reject) => {
+      http.get({ port, path: '/', headers: { host: "x; script-src *" } }, (r) => { r.resume(); resolve(String(r.headers['content-security-policy'])); }).on('error', reject);
+    });
+    assert.ok(odd.includes("connect-src 'self';") && !odd.includes('script-src *'), odd);
+    assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(res.headers.get('x-frame-options'), 'DENY');
+    assert.equal(res.headers.get('referrer-policy'), 'no-referrer');
+    assert.equal(res.headers.get('access-control-allow-origin'), null);
+    assert.equal((await fetch(`http://127.0.0.1:${port}/office.js`)).headers.get('content-type'), 'text/javascript; charset=utf-8');
+    const head = await fetch(`http://127.0.0.1:${port}/`, { method: 'HEAD' });
+    assert.equal(head.status, 200);
+    assert.equal(await head.text(), '');
+    // Only the listed files, only GET and HEAD: everything else still needs the token.
+    assert.equal((await fetch(`http://127.0.0.1:${port}/`, { method: 'POST' })).status, 401);
+    assert.equal((await fetch(`http://127.0.0.1:${port}/package.json`)).status, 401);
+    assert.equal((await fetch(`http://127.0.0.1:${port}/%2e%2e/package.json`)).status, 401);
+    assert.equal((await call('GET', '/package.json')).status, 404);
+  });
+
+  test('without office files the server is API only', async () => {
+    const { port } = await start();
+    assert.equal((await fetch(`http://127.0.0.1:${port}/`)).status, 401);
+  });
+
+  test('/state includes tokens and cost per agent, priced from the config', async () => {
+    const { engine, call } = await start(undefined, { pricing: { ollama: { input: 0, output: 0 } } });
+    const goal = must(engine.createGoal('Ship it', 100_000));
+    must(engine.recordGoalStep(goal.id, 'ava', 1_500, { input: 1_000, output: 500 }));
+    const state = (await call('GET', '/state')).body;
+    assert.equal(state.seq, engine.store.size);
+    assert.deepEqual(state.usage.agents.ava, { tokens: 1_500, input: 1_000, output: 500, cost: 0, unpricedTokens: 0, estimated: false }, 'a local model costs nothing');
+    assert.deepEqual(state.usage.total, { tokens: 1_500, cost: 0, unpricedTokens: 0, estimated: false });
+    assert.deepEqual(state.pricing, { ollama: { input: 0, output: 0 } });
   });
 });
 

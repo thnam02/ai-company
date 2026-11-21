@@ -1,4 +1,5 @@
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { loadOfficeFiles } from './office-files.ts';
 import { fileURLToPath } from 'node:url';
 import { WorkflowEngine } from '@ai-company/core';
 import { AgentRuntime, ClaudeProvider, OllamaProvider, parseModelRef, type AgentModel, type AgentView, type ModelProvider } from '@ai-company/agents';
@@ -164,6 +165,7 @@ export async function boot(config: BootConfig, hooks: BootHooks = {}): Promise<R
       workspace,
       checks: company.checks,
       pricing: company.pricing,
+      office: loadOfficeFiles(),
       log,
       onFatal: hooks.onFatal ?? (() => process.exit(1)),
     });
@@ -190,6 +192,8 @@ export async function boot(config: BootConfig, hooks: BootHooks = {}): Promise<R
     });
     const address = http.address();
     const port = typeof address === 'object' && address ? address.port : config.port;
+    // The token is never printed: the CEO set it and types it into the office.
+    log(`office: http://${config.host.includes(':') ? `[${config.host}]` : config.host}:${port}/ (sign in with your CEO_TOKEN)`);
 
     if (config.agents.enabled) {
       checkpoints = SqliteCheckpointStore.open({ path: join(config.dataDir, 'agents.db') });

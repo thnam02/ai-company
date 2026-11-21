@@ -14,7 +14,6 @@
   "scripts": {
     "test": "node --test \"packages/*/test/**/*.test.ts\" \"apps/*/test/**/*.test.ts\"",
     "typecheck": "tsc -p tsconfig.json",
-    "office": "npx --yes serve apps/office",
     "server": "node apps/server/src/main.ts",
     "eval": "node apps/server/scripts/eval-team.ts"
   },
