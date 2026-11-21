@@ -29,6 +29,8 @@ export interface PlanContext {
 }
 
 export const MAX_PLAN_PATHS = 20;
+/** More tasks than any plan needs; it also bounds the dependency-graph walks. */
+export const MAX_PLAN_TASKS = 50;
 const PATH_HINT = 'paths are relative to the workspace (notes/idea.md, not workspace/notes/idea.md, /abs or ../up)';
 
 /**
@@ -61,30 +63,93 @@ const clip = (p: unknown) => {
   return s.length > 80 ? `${s.slice(0, 80)}…` : s;
 };
 
+/** True if `text` (lowercased) names the file `key` as a whole path, not as part of a longer one. */
+function names(text: string, key: string): boolean {
+  for (let i = text.indexOf(key); i >= 0; i = text.indexOf(key, i + 1)) {
+    const before = text[i - 1] ?? ' ';
+    const after = text.slice(i + key.length, i + key.length + 2);
+    if (/[a-z0-9_\-/.]/.test(before)) continue;
+    if (after && (/^[a-z0-9_\-/]/.test(after) || /^\.[a-z0-9]/.test(after))) continue;
+    return true;
+  }
+  return false;
+}
+
+export interface AddedDependency {
+  key: string;
+  dependsOn: string;
+  /** The file that links them. */
+  input: string;
+  /** How it was found: the task lists the file in its inputs, or names it in its title or criteria. */
+  via?: 'mention';
+}
+
 /**
  * Dependencies the plan left out: a task that reads another task's output
- * must wait for it. Returns the plan with them added, and what was added.
+ * must wait for it. A task reads it if it lists it in its inputs, or names
+ * the file (a path with a "." or "/") in its title or acceptance criteria
+ * ("The email references brief.md"). A mention counts only for a producer
+ * listed earlier in the plan (plans list work in order, and two tasks that
+ * name each other's files must not both wait), and never closes a cycle.
+ * Returns the plan with the dependencies added, and what was added.
  */
-export function inferDependencies(plan: readonly PlanTask[]): { plan: PlanTask[]; added: { key: string; dependsOn: string; input: string }[] } {
+export function inferDependencies(plan: readonly PlanTask[]): { plan: PlanTask[]; added: AddedDependency[] } {
+  if (plan.length > MAX_PLAN_TASKS) return { plan: [...plan], added: [] };
   const producer = new Map<string, string>();
-  for (const t of plan) if (isTask(t)) for (const out of pathKeys(t.outputs)) if (!producer.has(out)) producer.set(out, t.key);
-  const added: { key: string; dependsOn: string; input: string }[] = [];
-  const full = plan.map((t) => {
-    // A malformed dependency list is left for validatePlan to reject.
-    if (!isTask(t) || (t.dependsOn !== undefined && !Array.isArray(t.dependsOn)) || !Array.isArray(t.inputs)) return t;
-    const deps = [...(t.dependsOn ?? [])];
-    const mine: typeof added = [];
-    for (const raw of t.inputs) {
-      const from = producer.get(pathKey(raw) ?? '');
-      if (from !== undefined && from !== t.key && !deps.includes(from)) {
-        deps.push(from);
-        mine.push({ key: t.key, dependsOn: from, input: normalizePath(raw)! });
+  const spelled = new Map<string, string>();
+  for (const t of plan) {
+    if (!isTask(t) || !Array.isArray(t.outputs)) continue;
+    for (const raw of t.outputs.slice(0, MAX_PLAN_PATHS)) {
+      const out = pathKey(raw);
+      if (out !== null && !producer.has(out)) {
+        producer.set(out, t.key);
+        spelled.set(out, normalizePath(raw)!);
       }
     }
-    if (!mine.length) return t;
-    added.push(...mine);
-    return { ...t, dependsOn: deps };
-  });
+  }
+  // A malformed task or dependency list is left for validatePlan to reject.
+  const usable = (t: unknown): t is PlanTask => isTask(t) && (t.dependsOn === undefined || Array.isArray(t.dependsOn));
+  const deps = new Map<PlanTask, string[]>();
+  for (const t of plan) if (usable(t)) deps.set(t, [...(t.dependsOn ?? [])]);
+  const added: AddedDependency[] = [];
+
+  for (const [t, list] of deps) {
+    for (const raw of Array.isArray(t.inputs) ? t.inputs.slice(0, MAX_PLAN_PATHS) : []) {
+      const from = producer.get(pathKey(raw) ?? '');
+      if (from !== undefined && from !== t.key && !list.includes(from)) {
+        list.push(from);
+        added.push({ key: t.key, dependsOn: from, input: normalizePath(raw)! });
+      }
+    }
+  }
+
+  const byKey = new Map([...deps.keys()].map((t) => [t.key, t]));
+  const position = new Map(plan.map((t, i) => [isTask(t) ? t.key : undefined, i]));
+  // Iterative, so no plan shape can overflow the stack.
+  const reaches = (from: string, to: string): boolean => {
+    const seen = new Set<string>();
+    const todo = [from];
+    while (todo.length) {
+      const k = todo.pop()!;
+      if (k === to) return true;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      const t = byKey.get(k);
+      if (t) todo.push(...(deps.get(t) ?? []));
+    }
+    return false;
+  };
+  for (const [t, list] of deps) {
+    const text = [t.title, ...(Array.isArray(t.acceptanceCriteria) ? t.acceptanceCriteria : [])].filter((x): x is string => typeof x === 'string').join('\n').normalize('NFC').toLowerCase();
+    for (const [out, from] of producer) {
+      const earlier = (position.get(from) ?? Infinity) < (position.get(t.key) ?? -1);
+      if (from === t.key || list.includes(from) || !earlier || !/[./]/.test(out) || !names(text, out) || reaches(from, t.key)) continue;
+      list.push(from);
+      added.push({ key: t.key, dependsOn: from, input: spelled.get(out)!, via: 'mention' });
+    }
+  }
+
+  const full = plan.map((t) => (usable(t) && deps.get(t)!.length !== (t.dependsOn?.length ?? 0) ? { ...t, dependsOn: deps.get(t)! } : t));
   return { plan: full, added };
 }
 
@@ -95,6 +160,7 @@ export function inferDependencies(plan: readonly PlanTask[]): { plan: PlanTask[]
 export function validatePlan(plan: readonly PlanTask[], ctx: PlanContext): string[] {
   const errors: string[] = [];
   if (!Array.isArray(plan) || plan.length === 0) return ['plan has no tasks'];
+  if (plan.length > MAX_PLAN_TASKS) return [`plan has ${plan.length} tasks; make at most ${MAX_PLAN_TASKS}`];
 
   // Shape first: a model can send anything, and the checks below assume lists and strings.
   const shape: string[] = [];
@@ -208,7 +274,11 @@ export function validatePlan(plan: readonly PlanTask[], ctx: PlanContext): strin
 
   const total = plan.reduce((sum, t) => sum + (Number.isFinite(t.costEstimateTokens) ? t.costEstimateTokens : 0), 0);
   const remaining = ctx.goal.budgetTokens - ctx.goal.spentTokens;
-  if (total > remaining) errors.push(`plan estimate ${total} tokens exceeds remaining goal budget ${remaining}`);
+  // Give a target that stays reachable: each re-plan spends tokens, so "at most the remaining budget" moves away (eval run 8).
+  if (total > remaining && Math.floor(remaining / 2) < 1) errors.push(`plan estimate ${total} tokens exceeds remaining goal budget ${remaining}: the budget is spent`);
+  else if (total > remaining) {
+    errors.push(`plan estimate ${total} tokens exceeds remaining goal budget ${remaining}: lower the costEstimateTokens so they add up to at most ${Math.floor(remaining / 2)}, half of what is left, so reviews and rework fit`);
+  }
 
   return errors;
 }

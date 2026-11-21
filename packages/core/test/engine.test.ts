@@ -135,6 +135,10 @@ describe('quality gates 2 and 4', () => {
     const r = engine.submitForReview(t.id, 'kai', { summary: 's', selfCheck: [{ criterion: 'Page renders', met: true }] });
     assert.equal(r.ok, false);
     assert.equal(engine.getTask(t.id)!.state, 'working');
+    // The reason says whether the entry is missing or marked not met.
+    assert.match((r as any).error, /^self-check incomplete: "Tests pass" has no self-check entry: add one with the criterion copied exactly$/);
+    const unmet = engine.submitForReview(t.id, 'kai', { summary: 's', selfCheck: [{ criterion: 'Page renders', met: true }, { criterion: 'Tests pass', met: false }] });
+    assert.match((unmet as any).error, /"Tests pass" is marked not met: change the work until it is met, or report the task blocked/);
   });
 
   test('reviewers must be reviewer agents', () => {
@@ -904,6 +908,44 @@ describe('task contracts: inputs, outputs and the planned action', () => {
     must(copy.recordActionResult(m.id, 'm1', { ok: true, detail: 'sent' }));
     assert.equal(copy.getGoal(goal.id)!.status, 'escalated');
     assert.match(copy.getGoal(goal.id)!.escalationReason!, /planned actions never reached the CEO for approval: email\.send for "Email the team"/);
+  });
+
+  test('a task whose title or criteria name another task\'s output file waits for it', () => {
+    const { engine, options } = makeCompany();
+    // Eval run 6: the re-planned email task dropped its inputs, but its criteria still said "References brief.md".
+    const goal = must(engine.createGoal('Launch', 100_000));
+    const [b, m] = must(engine.submitPlan(goal.id, 'ava', [brief({ outputs: ['Brief.md'] }), mail({ inputs: [], dependsOn: [], acceptanceCriteria: ['References brief.md and the pricing', 'Under 200 words'] })]));
+    assert.deepEqual(m.dependsOn, [b.id]);
+    const added = engine.store.all().find((e) => e.type === 'plan.dependency_added')!;
+    assert.deepEqual([added.taskId, added.data], [m.id, { dependsOn: b.id, input: 'Brief.md', via: 'mention' }]);
+    assert.deepEqual(WorkflowEngine.fromEvents(engine.store.all(), { policy: options.policy, now: options.now }).listTasks(), engine.listTasks());
+
+    // Only the whole path counts, and a mention never closes a cycle.
+    const other = makeCompany();
+    const g = must(other.engine.createGoal('g', 100_000));
+    const [, m2] = must(other.engine.submitPlan(g.id, 'ava', [brief(), mail({ inputs: [], acceptanceCriteria: ['Quotes old-brief.md and brief.md.bak', 'Not my-brief.mdx'] })]));
+    assert.deepEqual(m2.dependsOn, []);
+    const g3 = must(other.engine.createGoal('g', 100_000));
+    const [b3, m3] = must(other.engine.submitPlan(g3.id, 'ava', [brief({ acceptanceCriteria: ['Mentions that mail.md will follow'] }), mail({ outputs: ['mail.md'] })]));
+    assert.deepEqual([b3.dependsOn, m3.dependsOn], [[], [b3.id]]);
+  });
+
+  test('two tasks that name each other\'s files: only the later one waits; huge plans are refused before any graph walk', () => {
+    const { engine } = makeCompany();
+    const summary = task({ key: 'summary', title: 'Write summary.md', acceptanceCriteria: ['It links to faq.md'], outputs: ['summary.md'] });
+    const faq = task({ key: 'faq', title: 'Write faq.md', acceptanceCriteria: ['Consistent with summary.md'], outputs: ['faq.md'] });
+    const [s, f] = must(engine.submitPlan(must(engine.createGoal('g', 100_000)).id, 'ava', [summary, faq]));
+    assert.deepEqual([s.dependsOn, f.dependsOn], [[], [s.id]]);
+    const huge = Array.from({ length: 5_000 }, (_, i) => task({ key: `t${i}`, outputs: [`f${i}.md`], acceptanceCriteria: [`Uses f${i - 1}.md`], dependsOn: i ? [`t${i - 1}`] : [] }));
+    assert.match(reject(engine, huge), /plan has 5000 tasks; make at most 50/);
+  });
+
+  test('an estimate over budget is told a total it can reach', () => {
+    const { engine } = makeCompany();
+    // Eval run 8: told only the remaining budget, the planner matched it exactly while its own turns kept spending.
+    assert.match(reject(engine, [task({ costEstimateTokens: 150_000 })]), /plan estimate 150000 tokens exceeds remaining goal budget 100000: lower the costEstimateTokens so they add up to at most 50000/);
+    const tiny = must(engine.createGoal('g', 1));
+    assert.match((engine.submitPlan(tiny.id, 'ava', [task({ costEstimateTokens: 5 })]) as any).error, /exceeds remaining goal budget 1: the budget is spent/);
   });
 
   test('a malformed plan from a model is rejected with reasons, never thrown', () => {

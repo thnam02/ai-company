@@ -377,7 +377,7 @@ export class WorkflowEngine {
 
     this.emit('plan.accepted', { goalId, agentId: orchestratorId, data: { tasks } });
     for (const a of inferred.added) {
-      this.emit('plan.dependency_added', { goalId, taskId: idFor.get(a.key)!, data: { dependsOn: idFor.get(a.dependsOn)!, input: a.input } });
+      this.emit('plan.dependency_added', { goalId, taskId: idFor.get(a.key)!, data: { dependsOn: idFor.get(a.dependsOn)!, input: a.input, ...(a.via ? { via: a.via } : {}) } });
     }
     for (const t of tasks) this.emit('task.assigned', { goalId, taskId: t.id, agentId: t.ownerId, data: { ownerId: t.ownerId } });
     return ok(tasks.map((t) => this.getTask(t.id)!));
@@ -541,7 +541,13 @@ export class WorkflowEngine {
     const missing = t.acceptanceCriteria.filter((c) => !checks.some((s) => s.criterion === c && s.met));
     if (missing.length) {
       this.emit('task.self_check_failed', { ...base, data: { missing } });
-      return fail(`self-check incomplete: ${missing.join('; ')}`);
+      // Say which way each one failed: a worker told only "incomplete" redoes good work instead of fixing its self-check.
+      const why = missing.map((c) =>
+        checks.some((s) => s.criterion === c)
+          ? `"${c}" is marked not met: change the work until it is met, or report the task blocked if it cannot be`
+          : `"${c}" has no self-check entry: add one with the criterion copied exactly`,
+      );
+      return fail(`self-check incomplete: ${why.join('; ')}`);
     }
 
     const artifacts = submission.artifacts ?? [];
