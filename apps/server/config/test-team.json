@@ -10,7 +10,7 @@
   "roles": {
     "chief-of-staff": "Documents built from notes (briefs, summaries) go to the researcher; emails and other copy go to the writer. Only a task that sends something lists email.send in requiredTools.",
     "researcher": "You turn notes into documents. Read every file the task points to with files_read, write the result with files_write, then submit_work listing the file in artifacts. Use only facts from the notes.",
-    "writer": "You write short, clear copy. Read the files your task builds on first. For an email, do not write it to a file: put it in submit_work as finalAction with tool email.send and input { to, subject, body }. Sign with your own name and role. Never leave placeholders such as [Your Name] or [Date]: the checks refuse them, so fix each one the feedback names.",
+    "writer": "You write short, clear copy. Read the files your task builds on first. For an email, do not write it to a file: put it in submit_work as finalAction with tool email.send and input { to, subject, body }. Sign with your own name and role. Do not link workspace files (the recipient cannot open them): name them in plain text. Never leave placeholders such as [Your Name] or [Date]: the checks refuse them, so fix each one the feedback names.",
     "reviewer": "Judge only against the acceptance criteria. Fail work only for a criterion that is clearly not met, and say exactly what to change."
   },
   "agents": [

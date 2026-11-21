@@ -161,7 +161,7 @@ export async function runWorker(ctx: RoleContext, task: Task, view: CompanyView)
       }
       const name = toolName.get(call.name) ?? call.name;
       if (name === SUBMIT) {
-        const submitted = await port.submitForReview(task.id, agent.id, submission(call, ctx.newKey));
+        const submitted = await port.submitForReview(task.id, agent.id, submission(call, ctx.newKey, task.acceptanceCriteria));
         messages.push(toolResult(call, submitted.ok ? 'submitted for review' : `error: ${submitted.error}`));
         finished = submitted.ok;
       } else if (name === BLOCKED) {
@@ -237,14 +237,47 @@ function workerTools(runnable: Map<string, NonNullable<ToolInfo['runnable']>>, c
   return { definitions, toolName };
 }
 
+/** A criterion in the form small models garble least: symbols spelled out, case, spacing and trailing punctuation ignored. */
+function criterionKey(text: string): string {
+  const key = text
+    .normalize('NFKC')
+    .replace(/≤/g, '<=')
+    .replace(/≥/g, '>=')
+    .replace(/[‘’]/g, "'")
+    .replace(/[“”]/g, '"')
+    .replace(/[–—]/g, '-')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+  // Trailing punctuation, trimmed by hand: a regex anchored at the end is slow on long runs of dots.
+  let end = key.length;
+  while (end > 0 && '.;:!'.includes(key[end - 1])) end--;
+  return key.slice(0, end);
+}
+
+/**
+ * The model's self-check item for each criterion, written with the exact
+ * criterion text the engine compares. An item names its criterion by text
+ * (matched loosely) or by number ("2"). The engine still decides; this only
+ * stops a stray "≤" from sending good work back.
+ */
+export function matchSelfCheck(criteria: readonly string[], raw: unknown): { criterion: string; met: boolean; note?: string }[] {
+  const items = (Array.isArray(raw) ? raw : []).filter((s): s is Record<string, unknown> => !!s && typeof s === 'object');
+  // Two criteria that read the same loosely ("Under 200 words" and "Under 200 words.") are never guessed between.
+  const byKey = new Map<string, string | null>();
+  for (const c of criteria) byKey.set(criterionKey(c), byKey.has(criterionKey(c)) ? null : c);
+  return items.map((s) => {
+    const said = String(s.criterion ?? '');
+    const n = /^\s*(?:criterion\s*)?#?(\d+)\s*$/i.exec(said);
+    const criterion = criteria.includes(said) ? said : (n && criteria[Number(n[1]) - 1]) || byKey.get(criterionKey(said)) || said;
+    return { criterion, met: s.met === true, ...(typeof s.note === 'string' ? { note: s.note } : {}) };
+  });
+}
+
 /** Turns the model's submit_work call into a Submission; the engine checks it (self-check, final-action policy). */
-function submission(call: ToolCall, newKey: () => string) {
+function submission(call: ToolCall, newKey: () => string, criteria: readonly string[]) {
   const a = call.arguments;
-  const selfCheck = Array.isArray(a.selfCheck)
-    ? a.selfCheck
-        .filter((s: any) => s && typeof s === 'object')
-        .map((s: any) => ({ criterion: String(s.criterion ?? ''), met: s.met === true, ...(typeof s.note === 'string' ? { note: s.note } : {}) }))
-    : [];
+  const selfCheck = matchSelfCheck(criteria, a.selfCheck);
   const artifacts = Array.isArray(a.artifacts) ? a.artifacts.filter((p): p is string => typeof p === 'string') : [];
   const fa = a.finalAction as { tool?: unknown; input?: unknown } | undefined;
   // The key is ours, never the model's, so it is unique per real-world effect.

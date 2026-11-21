@@ -1,5 +1,6 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { existsSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { fail, normalizePath, ok, type Outcome, type PlanTask, type Resolution, type Result, type ReviewVerdict, type Submission, type TaskState, type WorkflowEngine } from '@ai-company/core';
 import type { AgentPort, AgentView, CompanyView, ToolAccess } from '@ai-company/agents';
@@ -362,18 +363,22 @@ function outputProblems(plan: PlanTask[], workspace: Workspace | null): [string,
   const outputs = plan.flatMap((t) => (t && typeof t === 'object' && Array.isArray(t.outputs) ? t.outputs.slice(0, 50) : []));
   const problems: [string, string][] = [];
   for (const p of new Set(outputs.map(normalizePath).filter((x): x is string => x !== null))) {
-    const [first] = p.split('/');
+    // The workspace root is often called workspace/; a path that starts with it again is almost always a mistake.
+    let parts = p.split('/');
+    while (parts.length > 1 && parts[0].toLowerCase() === 'workspace' && !existsSync(join(workspace.root, parts[0]))) parts = parts.slice(1);
+    const meant = parts.join('/');
+    const doubled = meant !== p;
     let full: string;
     try {
-      full = workspace.resolve(p);
+      full = workspace.resolve(meant);
     } catch (e) {
       problems.push([p, (e as Error).message]);
       continue;
     }
+    // Judge the path it was meant to be, so the hint never points at another bad path (eval run 6).
     if (workspace.isOutbox(full)) problems.push([p, 'outbox/ is written only by approved email.send actions; an email is the task\'s finalAction, not an output file']);
     else if (statSync(full, { throwIfNoEntry: false })?.isDirectory()) problems.push([p, 'is a folder; list the files the task writes']);
-    // The workspace root is often called workspace/; a path that starts with it again is almost always a mistake.
-    else if (first.toLowerCase() === 'workspace' && p.includes('/') && !existsSync(workspace.resolve(first))) problems.push([p, `paths are relative to the workspace: write ${p.slice(first.length + 1)}, not ${p}`]);
+    else if (doubled) problems.push([p, `paths are relative to the workspace: write ${meant}, not ${p}`]);
   }
   return problems;
 }

@@ -93,7 +93,8 @@ export const CHARS_PER_TOKEN = 3.5;
 
 export function contextUse(request: ChatRequest, usage: Usage): Pick<ModelCallInfo, 'promptChars' | 'sentTokens' | 'numCtx' | 'truncated'> {
   const promptChars =
-    request.messages.reduce((n, m) => n + m.content.length, 0) +
+    // An assistant turn is replayed with its tool calls, whose arguments (a whole file, say) count too.
+    request.messages.reduce((n, m) => n + m.content.length + (m.role === 'assistant' && m.toolCalls?.length ? JSON.stringify(m.toolCalls).length : 0), 0) +
     (request.tools ? JSON.stringify(request.tools).length : 0) +
     (request.format ? JSON.stringify(request.format).length : 0);
   const sentTokens = Math.round(promptChars / CHARS_PER_TOKEN);

@@ -31,6 +31,15 @@ describe('context use: is a prompt likely truncated?', () => {
     assert.equal(contextUse(request(12_000, 4_096), { inputTokens: 10, outputTokens: 1, estimated: true }).truncated, false);
   });
 
+  test("earlier tool calls' arguments count toward the prompt", () => {
+    // Run 5 of the M5b eval: a 1.6 KB brief written with files_write was replayed every turn, uncounted.
+    const call = { id: 'c1', name: 'files_write', arguments: { path: 'brief.md', content: 'x'.repeat(3_500) } };
+    const r: ChatRequest = { model: 'm', messages: [{ role: 'user', content: 'go' }, { role: 'assistant', content: '', toolCalls: [call] }], options: { numCtx: 4_096 } };
+    const use = contextUse(r, counted(1_000));
+    assert.equal(use.promptChars, 2 + JSON.stringify([call]).length);
+    assert.ok(use.sentTokens > 1_000);
+  });
+
   test('tools and the output schema count toward the prompt', () => {
     const r: ChatRequest = { ...request(10), tools: [{ name: 't', description: 'd', parameters: { type: 'object' } }], format: { type: 'object' } };
     assert.equal(contextUse(r, counted(5)).promptChars, 10 + JSON.stringify(r.tools).length + JSON.stringify(r.format).length);

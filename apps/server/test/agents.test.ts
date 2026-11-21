@@ -411,15 +411,17 @@ describe('task contracts: inputs, outputs and the planned action', () => {
     mkdirSync(join(t.dir, 'workspace', 'site'));
     const goal = must(t.engine.createGoal(GOAL, 100_000));
     const r = await t.server.agentPort.submitPlan(goal.id, 'ava', [
-      { ...BRIEF_TASK, outputs: ['workspace/brief.md', 'site'] },
+      { ...BRIEF_TASK, outputs: ['workspace/brief.md', 'site', 'workspace/workspace/notes.md'] },
       { ...EMAIL_TASK, inputs: [], outputs: ['workspace/outbox/launch-email.md', 'outbox/x.eml'] },
     ]);
     assert.equal(r.ok, false);
     const error = (r as { error: string }).error;
     assert.match(error, /output "workspace\/brief\.md": paths are relative to the workspace: write brief\.md, not workspace\/brief\.md/);
     assert.match(error, /output "site": is a folder; list the files the task writes/);
+    assert.match(error, /output "workspace\/workspace\/notes\.md": paths are relative to the workspace: write notes\.md, not/);
     assert.match(error, /output "outbox\/x\.eml": outbox\/ is written only by approved email\.send actions; an email is the task's finalAction, not an output file/);
-    assert.match(error, /output "workspace\/outbox\/launch-email\.md": paths are relative/);
+    // The hint is about the path it was meant to be, so it never suggests another bad one (eval run 6).
+    assert.match(error, /output "workspace\/outbox\/launch-email\.md": outbox\/ is written only by approved email\.send actions/);
   });
 
   test('a model call whose measurement fails is still recorded', async () => {
@@ -440,6 +442,23 @@ describe('task contracts: inputs, outputs and the planned action', () => {
     assert.equal(t.engine.getTask(task.id)!.state, 'done');
     assert.equal(t.engine.getTask(task.id)!.tokens, 120, "Kai's turn was recorded");
     assert.ok(t.logs.some((l) => /could not measure the call: hook broke/.test(l)));
+  });
+
+  test("a worker's self-check with a criterion copied loosely or by number is accepted", async () => {
+    // Eval run 5: Kai's good brief was refused four times because the criterion had a "≤" in it.
+    const criteria = ['brief.md is one page (≤ 500 tokens)', 'Covers pricing'];
+    const t = await team({
+      kai: [
+        call('files_write', { path: 'brief.md', content: '# Brief\nProblem. Product. Pricing.' }),
+        call('submit_work', { summary: 'Done', selfCheck: [{ criterion: 'Brief.md is one page (<= 500 tokens).', met: true }, { criterion: '2', met: true }] }),
+      ],
+      rex: [{ text: JSON.stringify({ criteria: [{ criterion: '1', met: true, evidence: 'short' }, { criterion: '2', met: true, evidence: 'pricing section' }], feedback: '' }) }],
+    });
+    const goal = must(t.engine.createGoal(GOAL, 100_000));
+    const [task] = must(await t.server.agentPort.submitPlan(goal.id, 'ava', [{ ...BRIEF_TASK, acceptanceCriteria: criteria }]));
+    await t.runtime.runUntilIdle();
+    assert.equal(t.engine.getTask(task.id)!.state, 'done');
+    assert.equal(t.types().filter((x) => x === 'task.self_check_failed').length, 0);
   });
 
   test('every model call reports counted and sent prompt size against num_ctx', async () => {
