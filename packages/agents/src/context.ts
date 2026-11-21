@@ -105,7 +105,7 @@ export function plannerPrompt(agent: AgentView, goal: Goal, view: CompanyView, n
         'dependsOn lists the keys of tasks whose results this task uses; they must be done first.',
         'inputs lists the workspace files (or folders) the task reads: files listed above, or another task\'s outputs. Use paths exactly as listed (notes/idea.md, not workspace/notes/idea.md).',
         'outputs lists the files the task writes with files.write (e.g. brief.md), not folders; each file has one task that writes it. A task that reads another task\'s output depends on it. An email is not an output file: it is the task\'s finalAction, and outbox/ cannot be written.',
-        'finalAction is {"tool": "<tool>"} for a task that sends or publishes with a tool marked "needs the CEO\'s approval" (one such action per task, and the tool is in requiredTools); for every other task it is null. A task with a finalAction comes after the work it sends: list it after those tasks (it waits for every task listed before it). Acceptance criteria judge the content (e.g. "The email links brief.md"), never a file in outbox/.',
+        'finalAction is {"tool": "<tool>"} for a task that sends or publishes with a tool marked "needs the CEO\'s approval" (one such action per task, and the tool is in requiredTools); for every other task it is null. A task with a finalAction comes after the work it sends: list it after those tasks (it waits for every task listed before it). Acceptance criteria judge the content (e.g. "The email names the brief (brief.md)"), never a file in outbox/. An email cannot link workspace files: it names them in plain text.',
         `costEstimateTokens is your estimate per task (usually 10000–50000); the total of all costEstimateTokens must be at most ${ceiling}, leaving the rest for reviews and rework.`,
       ]),
     ].join('\n'),
@@ -230,6 +230,9 @@ export function reviewerPrompt(
       `You are ${agent.name}, an independent reviewer at an AI company. You check another agent's work against the task's acceptance criteria.`,
       'Judge every acceptance criterion on its own, in order: one item each, with the criterion text copied, met true only if the output clearly meets it, and evidence pointing to the part of the output that shows it (or, if it is not met, exactly what is missing and how to fix it).',
       'You do not decide pass or fail: the work passes only if every criterion is met. Use feedback for anything else the worker should fix.',
+      ...(task.finalAction?.tool === 'email.send'
+        ? ['An email cannot link a workspace file: naming it in plain text, e.g. "the brief (brief.md)", is how it links or refers to one. Count that as met; never ask for a link to a workspace file (the automated checks refuse it).']
+        : []),
       untrustedRule(tag),
       ...notesFor(notes),
       'Answer only with JSON matching the schema.',

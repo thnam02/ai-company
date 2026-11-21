@@ -1003,7 +1003,7 @@ describe('task contracts: inputs, outputs and the planned action', () => {
     const goal = must(engine.createGoal('g', 100_000));
     const plan = [mail({ inputs: [], acceptanceCriteria: ['Email is saved in workspace/outbox/launch_email.md', 'Addresses the team'] })];
     const r = engine.submitPlan(goal.id, 'ava', plan, { reservedFolders: [['outbox', 'outbox/ is written only by approved email.send actions']] });
-    assert.match((r as any).error, /task "mail" acceptance criterion "Email is saved in workspace\/outbox\/launch_email\.md" asks for a file in outbox\/, which no task can meet: outbox\/ is written only by approved email\.send actions\. Judge the content instead/);
+    assert.match((r as any).error, /task "mail" acceptance criterion "Email is saved in workspace\/outbox\/launch_email\.md" asks for a file in outbox\/, which no task can meet: outbox\/ is written only by approved email\.send actions\. Judge the content instead \(e\.g\. "The email names the brief \(brief\.md\)"\)/);
     // A word that only contains it is fine, and without the server's list nothing is reserved.
     must(engine.submitPlan(goal.id, 'ava', [mail({ inputs: [], acceptanceCriteria: ['Mentions the sandbox/ and myoutbox/ folders'] })], { reservedFolders: [['outbox', 'x']] }));
   });

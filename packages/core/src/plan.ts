@@ -236,7 +236,7 @@ export function validatePlan(plan: readonly PlanTask[], ctx: PlanContext): strin
     for (const [folder, why] of ctx.reservedFolders ?? []) {
       const pattern = new RegExp(`(^|[^a-z0-9_.-])${folder.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/`);
       const asks = (Array.isArray(t.acceptanceCriteria) ? t.acceptanceCriteria : []).find((c: unknown) => typeof c === 'string' && pattern.test(c.toLowerCase()));
-      if (asks) errors.push(`${label} acceptance criterion "${clip(asks)}" asks for a file in ${folder}/, which no task can meet: ${why}. Judge the content instead (e.g. "The email links the brief")`);
+      if (asks) errors.push(`${label} acceptance criterion "${clip(asks)}" asks for a file in ${folder}/, which no task can meet: ${why}. Judge the content instead (e.g. "The email names the brief (brief.md)")`);
     }
     if (!Number.isFinite(t.costEstimateTokens) || t.costEstimateTokens <= 0) {
       errors.push(`${label} needs a positive cost estimate`);

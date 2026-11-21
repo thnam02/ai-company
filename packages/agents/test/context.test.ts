@@ -33,6 +33,25 @@ describe('context packs keep agent-written text as data', () => {
   });
 });
 
+describe('emails name workspace files; nobody asks for a link to one', () => {
+  // Eval 2026-11-21b run 1: the plan said "Email links to brief.md" (our own example wording); Rex demanded
+  // [the brief](brief.md), the email check refused it, and the task escalated after three rounds.
+  test('the planner example says "names", not "links"', () => {
+    const ava = { ...rex, id: 'ava', name: 'Ava', kind: 'orchestrator' } as unknown as AgentView;
+    const goal = { id: 'g1', text: 'Ship it', budgetTokens: 400_000, spentTokens: 0 } as never;
+    const { user } = plannerPrompt(ava, goal, { agents: [], tools: [], tasks: [], goals: [] } as never);
+    assert.match(user, /"The email names the brief \(brief\.md\)"/);
+    assert.doesNotMatch(user, /links brief\.md/);
+  });
+
+  test('a reviewer of an email is told a file named in plain text is how it refers to one', () => {
+    const email = { ...task, title: 'Send the launch email', acceptanceCriteria: ['Email links to brief.md'], finalAction: { tool: 'email.send', input: { to: 'a@b.c', subject: 's', body: 'See the brief (brief.md).' }, idempotencyKey: 'k' } } as unknown as Task;
+    const { system } = reviewerPrompt(rex, email, []);
+    assert.match(system, /An email cannot link a workspace file: naming it in plain text, e\.g\. "the brief \(brief\.md\)", is how it links or refers to one\. Count that as met; never ask for a link to a workspace file \(the automated checks refuse it\)\./);
+    assert.doesNotMatch(reviewerPrompt(rex, task, []).system, /cannot link a workspace file/, 'only for an email');
+  });
+});
+
 describe('planner prompt', () => {
   test('gives a concrete ceiling for the plan total, half the budget left, so planning turns cannot push it over', () => {
     const ava = { ...rex, id: 'ava', name: 'Ava', kind: 'orchestrator' } as unknown as AgentView;
