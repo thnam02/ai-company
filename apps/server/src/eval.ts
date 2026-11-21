@@ -70,7 +70,7 @@ function judge({ goal, tasks, events, facts }: RunInput): RunVerdict {
     return fail('invalid plan', `plan is not one task each for Kai and Zara: ${tasks.map((t) => `${t.ownerId}: ${t.title}`).join('; ')}`);
   }
   const [brief, email] = [kai[0], zara[0]];
-  if (!email.dependsOn.includes(brief.id)) return fail('missing dependency', `"${email.title}" does not depend on "${brief.title}"`);
+  if (![...email.dependsOn, ...(email.after ?? [])].includes(brief.id)) return fail('missing dependency', `"${email.title}" does not depend on "${brief.title}"`);
   const seq = (type: string, taskId: string) => events.find((e) => e.type === type && e.taskId === taskId)?.seq;
   const started = seq('task.started', email.id);
   const briefDone = seq('task.done', brief.id);
@@ -178,7 +178,7 @@ export function formatEvalReport(runs: readonly EvalRun[], meta: { model: string
     '',
     `Median per run: ${(median(runs.map((r) => r.seconds)) / 60).toFixed(1)} min, ${median(runs.map((r) => r.tokens))} tokens. Peak prompt_eval_count over all runs: ${Math.max(0, ...runs.map((r) => r.peakPromptTokens))}${runs[0]?.numCtx ? ` of num_ctx ${runs[0].numCtx}` : ''}.`,
     '',
-    'Columns: *Plans* is plan attempts (accepted + rejected); *Refusals* is submissions refused for a missing or wrong final action; *Deps added* is dependencies the engine inferred from inputs and outputs; *Truncated* is model calls whose prompt was likely cut (sent size over num_ctx, or counted tokens far below what was sent).',
+    'Columns: *Plans* is plan attempts (accepted + rejected); *Refusals* is submissions refused for a missing or wrong final action; *Deps added* is dependencies the engine inferred (from inputs, from file names in titles and criteria, and "starts after" for a final action); *Truncated* is model calls whose prompt was likely cut (sent size over num_ctx, or counted tokens far below what was sent).',
     ...(meta.logDir ? ['', `Per-run agent logs and event logs: \`${meta.logDir}\`.`] : []),
   ];
   return lines.join('\n') + '\n';

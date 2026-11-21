@@ -312,13 +312,19 @@ export class WorkflowEngine {
   /**
    * Gate 1. The orchestrator proposes a plan; the engine validates it or
    * rejects it with reasons. After `maxReplans` re-plans the goal escalates.
+   * The server looks at the workspace (the engine does no I/O):
+   * `existingFiles` says which inputs exist, `outputProblems` why an output
+   * cannot be written, `reservedFolders` which folders no criterion may ask
+   * for a file in. A task that reads or names another task's output is made
+   * to depend on it; a task with a finalAction starts after every earlier
+   * task (`after`). Each is recorded as `plan.dependency_added`.
    */
-  /**
-   * Gate 1. `existingFiles`: which of the plan's inputs exist in the workspace
-   * (the server looks; the engine does no I/O). A task that reads another
-   * task's output is made to depend on it (`plan.dependency_added`).
-   */
-  submitPlan(goalId: string, orchestratorId: string, plan: PlanTask[], context: { existingFiles?: Iterable<string>; outputProblems?: Iterable<[string, string]> } = {}): Result<Task[]> {
+  submitPlan(
+    goalId: string,
+    orchestratorId: string,
+    plan: PlanTask[],
+    context: { existingFiles?: Iterable<string>; outputProblems?: Iterable<[string, string]>; reservedFolders?: Iterable<[string, string]> } = {},
+  ): Result<Task[]> {
     const goal = this.goals.get(goalId);
     if (!goal) return fail(`unknown goal "${goalId}"`);
     const orchestrator = this.agents.get(orchestratorId);
@@ -331,7 +337,8 @@ export class WorkflowEngine {
     plan = inferred.plan;
     const existingFiles = new Set([...(context.existingFiles ?? [])].map(pathKey).filter((p): p is string => p !== null));
     const outputProblems = new Map([...(context.outputProblems ?? [])].flatMap(([p, why]): [string, string][] => (pathKey(p) === null ? [] : [[pathKey(p)!, String(why)]])));
-    const errors = validatePlan(plan, { goal, agents: this.agents, policy: this.policy, existingFiles, outputProblems });
+    const reservedFolders = new Map([...(context.reservedFolders ?? [])].filter(([f]) => typeof f === 'string' && /^[a-z0-9_-]+$/i.test(f)).map(([f, why]): [string, string] => [f, String(why)]));
+    const errors = validatePlan(plan, { goal, agents: this.agents, policy: this.policy, existingFiles, outputProblems, reservedFolders });
     if (errors.length) {
       this.emit('plan.rejected', { goalId, agentId: orchestratorId, data: { errors } });
       if (goal.planRejections > this.limits.maxReplans) {
@@ -351,6 +358,7 @@ export class WorkflowEngine {
       acceptanceCriteria: p.acceptanceCriteria.filter((c) => c.trim()),
       requiredTools: [...(p.requiredTools ?? [])],
       dependsOn: (p.dependsOn ?? []).map((d) => idFor.get(d)!),
+      after: (p.after ?? []).map((d) => idFor.get(d)!),
       costEstimateTokens: p.costEstimateTokens,
       ownerId: p.ownerId,
       state: 'planned',
@@ -377,7 +385,7 @@ export class WorkflowEngine {
 
     this.emit('plan.accepted', { goalId, agentId: orchestratorId, data: { tasks } });
     for (const a of inferred.added) {
-      this.emit('plan.dependency_added', { goalId, taskId: idFor.get(a.key)!, data: { dependsOn: idFor.get(a.dependsOn)!, input: a.input, ...(a.via ? { via: a.via } : {}) } });
+      this.emit('plan.dependency_added', { goalId, taskId: idFor.get(a.key)!, data: { dependsOn: idFor.get(a.dependsOn)!, ...(a.input ? { input: a.input } : {}), ...(a.via ? { via: a.via } : {}) } });
     }
     for (const t of tasks) this.emit('task.assigned', { goalId, taskId: t.id, agentId: t.ownerId, data: { ownerId: t.ownerId } });
     return ok(tasks.map((t) => this.getTask(t.id)!));
@@ -395,6 +403,8 @@ export class WorkflowEngine {
     if (agent.paused || agent.benched) return fail(`${agent.name} is ${agent.benched ? 'benched' : 'paused'}`);
     const waiting = t.dependsOn.filter((d) => this.tasks.get(d)?.state !== 'done');
     if (waiting.length) return fail(`waiting on ${waiting.length} unfinished dependencies`);
+    const before = t.after.filter((d) => !['done', 'cancelled'].includes(this.tasks.get(d)?.state ?? 'done'));
+    if (before.length) return fail(`waiting on ${before.length} earlier tasks to finish`);
     const goal = this.goals.get(t.goalId)!;
     if (goal.spentTokens >= goal.budgetTokens) return fail('goal budget exhausted');
     this.emit('task.started', { goalId: t.goalId, taskId, agentId });
@@ -962,6 +972,7 @@ export class WorkflowEngine {
           copy.checkResets ??= 0;
           copy.inputs ??= [];
           copy.outputs ??= [];
+          copy.after ??= [];
           copy.plannedAction ??= null;
           copy.approvalRequested ??= false;
           this.tasks.set(copy.id, copy);

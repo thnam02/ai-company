@@ -116,7 +116,10 @@ export interface Task {
   title: string;
   acceptanceCriteria: string[];
   requiredTools: string[];
+  /** Tasks whose results this one uses: each must be done before it starts. */
   dependsOn: string[];
+  /** Tasks this one starts after, without using their results (a final action waits for the earlier work): done or cancelled. */
+  after: string[];
   costEstimateTokens: number;
   ownerId: string;
   state: TaskState;

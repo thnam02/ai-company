@@ -130,10 +130,11 @@ for (const backend of backends) {
       const seed = await replay();
       registerTestAgents(seed.engine);
       const goal = must(seed.engine.createGoal('Ship the release', 100_000));
-      const [build, mail] = must(
+      // The email is listed first, so it does not wait for the build and both can be under way.
+      const [mail, build] = must(
         seed.engine.submitPlan(goal.id, 'ava', [
-          { key: 'build', title: 'Build it', acceptanceCriteria: ['Builds'], ownerId: 'kai', requiredTools: ['repo.read'], costEstimateTokens: 5_000 },
           { key: 'mail', title: 'Announce it', acceptanceCriteria: ['Clear'], ownerId: 'omar', requiredTools: ['email.send'], finalAction: { tool: 'email.send' }, costEstimateTokens: 5_000 },
+          { key: 'build', title: 'Build it', acceptanceCriteria: ['Builds'], ownerId: 'kai', requiredTools: ['repo.read'], costEstimateTokens: 5_000 },
         ]),
       );
       must(seed.engine.start(build.id, 'kai'));

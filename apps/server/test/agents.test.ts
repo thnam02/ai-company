@@ -359,6 +359,18 @@ describe('task contracts: inputs, outputs and the planned action', () => {
     assert.equal(t.types().filter((x) => x === 'goal.completed').length, 1);
   });
 
+  test('the email starts after the earlier work; if the CEO cancels an unrelated earlier task, it still runs', async () => {
+    const t = await team({ zara: [submit(EMAIL_CRITERIA, { finalAction: { tool: 'email.send', input: EMAIL } })], rex: [verdict(true)] });
+    const goal = must(t.engine.createGoal(GOAL, 100_000));
+    const [faq, email] = must(await t.server.agentPort.submitPlan(goal.id, 'ava', [{ ...BRIEF_TASK, key: 'faq', outputs: ['faq.md'] }, { ...EMAIL_TASK, inputs: [] }]));
+    assert.deepEqual(email.after, [faq.id]);
+    assert.equal(await t.runtime.runUntilIdle(), 0, 'nothing runs: Kai has no model, and the email waits');
+    must(t.engine.escalate(faq.id, 'Kai is away'));
+    assert.deepEqual((await t.call('POST', `/tasks/${faq.id}/resolve`, { kind: 'cancel' })).body, { state: 'cancelled' });
+    await t.runtime.runUntilIdle();
+    assert.equal(t.engine.getTask(email.id)!.state, 'awaiting_approval');
+  });
+
   test('run 2: a dependency the plan left out is added from inputs and outputs; paths are checked against the workspace', async () => {
     const t = await team({
       ava: [plan([{ ...BRIEF_TASK, inputs: ['workspace/notes/idea.md'] }, EMAIL_TASK]), plan([BRIEF_TASK, EMAIL_TASK])],
@@ -397,7 +409,8 @@ describe('task contracts: inputs, outputs and the planned action', () => {
     writeFileSync(join(t.dir, 'workspace', 'brief.md'), 'an old brief');
     const goal = must(t.engine.createGoal(GOAL, 100_000));
     // No dependency and no declared input: only the read guard stands between Zara and an unfinished brief.
-    must(await t.server.agentPort.submitPlan(goal.id, 'ava', [BRIEF_TASK, { ...EMAIL_TASK, inputs: [] }]));
+    // (A plain writing task: one that ends in an approval action would wait for the brief.)
+    must(await t.server.agentPort.submitPlan(goal.id, 'ava', [BRIEF_TASK, { ...EMAIL_TASK, inputs: [], requiredTools: ['files.read', 'files.write'], finalAction: null }]));
     await t.runtime.runUntilIdle();
     const reply = t.models.zara.requests[1].messages.at(-1)!.content;
     assert.match(reply, /^error: "brief\.md" is the output of "Write the product brief", which is not done yet/);
@@ -419,6 +432,10 @@ describe('task contracts: inputs, outputs and the planned action', () => {
     assert.match(error, /output "workspace\/brief\.md": paths are relative to the workspace: write brief\.md, not workspace\/brief\.md/);
     assert.match(error, /output "site": is a folder; list the files the task writes/);
     assert.match(error, /output "workspace\/workspace\/notes\.md": paths are relative to the workspace: write notes\.md, not/);
+    // The server reserves the outbox for criteria too.
+    const goal2 = must(t.engine.createGoal(GOAL, 100_000));
+    const r2 = await t.server.agentPort.submitPlan(goal2.id, 'ava', [{ ...EMAIL_TASK, inputs: [], acceptanceCriteria: ['Saved as outbox/launch.md'] }]);
+    assert.match((r2 as { error: string }).error, /asks for a file in outbox\/, which no task can meet/);
     assert.match(error, /output "outbox\/x\.eml": outbox\/ is written only by approved email\.send actions; an email is the task's finalAction, not an output file/);
     // The hint is about the path it was meant to be, so it never suggests another bad one (eval run 6).
     assert.match(error, /output "workspace\/outbox\/launch-email\.md": outbox\/ is written only by approved email\.send actions/);

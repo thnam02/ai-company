@@ -65,7 +65,8 @@ describe('eval: judging one run of the test-team scenario', () => {
 
   test('an email task that does not wait for the brief is a missing dependency', () => {
     const c = company();
-    must(c.engine.submitPlan(c.goal.id, 'ava', [BRIEF, { ...EMAIL, inputs: [] }]));
+    // Listed before the brief and not reading it: nothing makes the email wait.
+    must(c.engine.submitPlan(c.goal.id, 'ava', [{ ...EMAIL, inputs: [] }, BRIEF]));
     assert.equal(classifyRun(c.input()).category, 'missing dependency');
   });
 

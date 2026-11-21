@@ -164,7 +164,11 @@ export function createCompanyServer(options: ServerOptions): CompanyServer {
     submitPlan: (goalId: string, orchestratorId: string, plan: PlanTask[]) =>
       run(() => {
         const workspace = options.workspace ?? null;
-        return engine.submitPlan(goalId, orchestratorId, plan, { existingFiles: existingInputs(plan, workspace), outputProblems: outputProblems(plan, workspace) });
+        return engine.submitPlan(goalId, orchestratorId, plan, {
+          existingFiles: existingInputs(plan, workspace),
+          outputProblems: outputProblems(plan, workspace),
+          ...(workspace ? { reservedFolders: [['outbox', 'outbox/ is written only by approved email.send actions']] as [string, string][] } : {}),
+        });
       }),
     start: (taskId: string, agentId: string) => run(() => engine.start(taskId, agentId)),
     recordStep: (taskId: string, agentId: string, tokens: number) => run(() => engine.recordStep(taskId, agentId, tokens)),

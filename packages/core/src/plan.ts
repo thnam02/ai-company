@@ -9,6 +9,8 @@ export interface PlanTask {
   ownerId: string;
   requiredTools: string[];
   dependsOn?: string[];
+  /** Set by the engine, never by the planner: tasks this one starts after (done or cancelled), without using their results. */
+  after?: string[];
   costEstimateTokens: number;
   /** Workspace files the task reads: files that exist, or other tasks' outputs (which become dependencies). */
   inputs?: string[];
@@ -26,6 +28,8 @@ export interface PlanContext {
   existingFiles?: ReadonlySet<string>;
   /** Why a declared output cannot be produced (in the outbox, a folder, ...), by path key. The server looks. */
   outputProblems?: ReadonlyMap<string, string>;
+  /** Workspace folders no task writes to, with why (the outbox): a criterion asking for a file there can never be met. */
+  reservedFolders?: ReadonlyMap<string, string>;
 }
 
 export const MAX_PLAN_PATHS = 20;
@@ -78,10 +82,14 @@ function names(text: string, key: string): boolean {
 export interface AddedDependency {
   key: string;
   dependsOn: string;
-  /** The file that links them. */
-  input: string;
-  /** How it was found: the task lists the file in its inputs, or names it in its title or criteria. */
-  via?: 'mention';
+  /** The file that links them, if a file does. */
+  input?: string;
+  /**
+   * How it was found: the task lists the file in its inputs (no `via`), names
+   * it in its title or criteria (`mention`), or ends in an approval action
+   * and so waits for the work listed before it (`order`).
+   */
+  via?: 'mention' | 'order';
 }
 
 /**
@@ -91,7 +99,15 @@ export interface AddedDependency {
  * ("The email references brief.md"). A mention counts only for a producer
  * listed earlier in the plan (plans list work in order, and two tasks that
  * name each other's files must not both wait), and never closes a cycle.
+ *
+ * A task that ends in a declared finalAction (an email, a deploy: an action
+ * that needs the CEO's approval) is the outward step for the work listed
+ * before it, so it waits for every earlier task too, unless that would close
+ * a cycle. A plan that forgot "the email comes after the brief" still sends
+ * the email last. These go in `after`, not `dependsOn`: the email does not
+ * use an unrelated task, so cancelling that task must not block it.
  * Returns the plan with the dependencies added, and what was added.
+ * Any `after` the planner sent is dropped: only the engine sets it.
  */
 export function inferDependencies(plan: readonly PlanTask[]): { plan: PlanTask[]; added: AddedDependency[] } {
   if (plan.length > MAX_PLAN_TASKS) return { plan: [...plan], added: [] };
@@ -108,7 +124,7 @@ export function inferDependencies(plan: readonly PlanTask[]): { plan: PlanTask[]
     }
   }
   // A malformed task or dependency list is left for validatePlan to reject.
-  const usable = (t: unknown): t is PlanTask => isTask(t) && (t.dependsOn === undefined || Array.isArray(t.dependsOn));
+  const usable = (t: unknown): t is PlanTask => isTask(t) && (t.dependsOn === undefined || (Array.isArray(t.dependsOn) && t.dependsOn.length <= MAX_PLAN_TASKS));
   const deps = new Map<PlanTask, string[]>();
   for (const t of plan) if (usable(t)) deps.set(t, [...(t.dependsOn ?? [])]);
   const added: AddedDependency[] = [];
@@ -124,6 +140,7 @@ export function inferDependencies(plan: readonly PlanTask[]): { plan: PlanTask[]
   }
 
   const byKey = new Map([...deps.keys()].map((t) => [t.key, t]));
+  const after = new Map<PlanTask, string[]>();
   const position = new Map(plan.map((t, i) => [isTask(t) ? t.key : undefined, i]));
   // Iterative, so no plan shape can overflow the stack.
   const reaches = (from: string, to: string): boolean => {
@@ -135,7 +152,7 @@ export function inferDependencies(plan: readonly PlanTask[]): { plan: PlanTask[]
       if (seen.has(k)) continue;
       seen.add(k);
       const t = byKey.get(k);
-      if (t) todo.push(...(deps.get(t) ?? []));
+      if (t) for (const d of [...(deps.get(t) ?? []), ...(after.get(t) ?? [])]) todo.push(d);
     }
     return false;
   };
@@ -149,7 +166,25 @@ export function inferDependencies(plan: readonly PlanTask[]): { plan: PlanTask[]
     }
   }
 
-  const full = plan.map((t) => (usable(t) && deps.get(t)!.length !== (t.dependsOn?.length ?? 0) ? { ...t, dependsOn: deps.get(t)! } : t));
+  for (const [t, list] of deps) {
+    const fa = t.finalAction;
+    if (!fa || typeof fa !== 'object' || typeof fa.tool !== 'string') continue;
+    const mine = position.get(t.key) ?? -1;
+    const waits: string[] = [];
+    after.set(t, waits);
+    for (const other of deps.keys()) {
+      if (other === t || (position.get(other.key) ?? Infinity) >= mine || list.includes(other.key) || waits.includes(other.key) || reaches(other.key, t.key)) continue;
+      waits.push(other.key);
+      added.push({ key: t.key, dependsOn: other.key, via: 'order' });
+    }
+  }
+
+  const full = plan.map((t) => {
+    if (!usable(t)) return t;
+    const { after: _ignored, ...rest } = t;
+    const waits = after.get(t) ?? [];
+    return { ...rest, dependsOn: deps.get(t)!, ...(waits.length ? { after: waits } : {}) };
+  });
   return { plan: full, added };
 }
 
@@ -173,6 +208,7 @@ export function validatePlan(plan: readonly PlanTask[], ctx: PlanContext): strin
     for (const f of ['dependsOn', 'inputs', 'outputs'] as const) if (t[f] !== undefined && !Array.isArray(t[f])) shape.push(`${label} ${f} must be a list`);
     if (Array.isArray(t.requiredTools) && t.requiredTools.some((x: unknown) => typeof x !== 'string')) shape.push(`${label} requiredTools must be tool names`);
     if (Array.isArray(t.dependsOn) && t.dependsOn.some((x: unknown) => typeof x !== 'string')) shape.push(`${label} dependsOn must be task keys`);
+    if (Array.isArray(t.dependsOn) && t.dependsOn.length > MAX_PLAN_TASKS) shape.push(`${label} dependsOn has ${t.dependsOn.length} entries; a plan has at most ${MAX_PLAN_TASKS} tasks`);
   });
   if (shape.length) return shape;
 
@@ -196,6 +232,11 @@ export function validatePlan(plan: readonly PlanTask[], ctx: PlanContext): strin
         if (k && seen.has(k)) errors.push(`${label} repeats the acceptance criterion "${c.trim()}"`);
         seen.add(k);
       }
+    }
+    for (const [folder, why] of ctx.reservedFolders ?? []) {
+      const pattern = new RegExp(`(^|[^a-z0-9_.-])${folder.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/`);
+      const asks = (Array.isArray(t.acceptanceCriteria) ? t.acceptanceCriteria : []).find((c: unknown) => typeof c === 'string' && pattern.test(c.toLowerCase()));
+      if (asks) errors.push(`${label} acceptance criterion "${clip(asks)}" asks for a file in ${folder}/, which no task can meet: ${why}. Judge the content instead (e.g. "The email links the brief")`);
     }
     if (!Number.isFinite(t.costEstimateTokens) || t.costEstimateTokens <= 0) {
       errors.push(`${label} needs a positive cost estimate`);

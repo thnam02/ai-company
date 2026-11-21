@@ -559,11 +559,16 @@ describe('automated checks and rubric reviews (M5)', () => {
     const { task: t } = startedTask(engine);
     must(engine.submitForReview(t.id, 'kai', { summary: 'Built', selfCheck: allMet(t.acceptanceCriteria) }));
     const old = engine.store.all().map((e) =>
-      e.type === 'plan.accepted' ? { ...e, data: { tasks: e.data!.tasks.map(({ checkResults: _c, checkedFiles: _f, submissions: _s, checkResets: _r, ...rest }: any) => rest) } } : e,
+      e.type === 'plan.accepted' ? { ...e, data: { tasks: e.data!.tasks.map(({ checkResults: _c, checkedFiles: _f, submissions: _s, checkResets: _r, after: _a, ...rest }: any) => rest) } } : e,
     );
     const rebuilt = WorkflowEngine.fromEvents(old, { policy: options.policy, now: options.now, strictReview: true });
     const task = rebuilt.getTask(t.id)!;
-    assert.deepEqual([task.checkResults, task.checkedFiles, task.submissions, task.checkResets], [null, null, 1, 0]);
+    assert.deepEqual([task.checkResults, task.checkedFiles, task.submissions, task.checkResets, task.after], [null, null, 1, 0, []]);
+    // An assigned task from an old log (no "after") can still start.
+    const goal = must(rebuilt.createGoal('g', 100_000));
+    const [fresh] = must(rebuilt.submitPlan(goal.id, 'ava', [{ key: 'x', title: 'X', acceptanceCriteria: ['ok'], ownerId: 'kai', requiredTools: ['repo.read'], costEstimateTokens: 1_000 }]));
+    const older = rebuilt.store.all().map((e) => (e.type === 'plan.accepted' ? { ...e, data: { tasks: e.data!.tasks.map(({ after: _a, ...rest }: any) => rest) } } : e));
+    must(WorkflowEngine.fromEvents(older, { policy: options.policy, now: options.now, strictReview: true }).start(fresh.id, 'kai'));
     assert.equal(rebuilt.awaitingChecks()[0].submission, 1);
     must(rebuilt.recordChecks(t.id, 1, []));
   });
@@ -923,7 +928,9 @@ describe('task contracts: inputs, outputs and the planned action', () => {
     // Only the whole path counts, and a mention never closes a cycle.
     const other = makeCompany();
     const g = must(other.engine.createGoal('g', 100_000));
-    const [, m2] = must(other.engine.submitPlan(g.id, 'ava', [brief(), mail({ inputs: [], acceptanceCriteria: ['Quotes old-brief.md and brief.md.bak', 'Not my-brief.mdx'] })]));
+    const [, m2] = must(
+      other.engine.submitPlan(g.id, 'ava', [brief(), mail({ inputs: [], requiredTools: ['repo.read'], finalAction: null, acceptanceCriteria: ['Quotes old-brief.md and brief.md.bak', 'Not my-brief.mdx'] })]),
+    );
     assert.deepEqual(m2.dependsOn, []);
     const g3 = must(other.engine.createGoal('g', 100_000));
     const [b3, m3] = must(other.engine.submitPlan(g3.id, 'ava', [brief({ acceptanceCriteria: ['Mentions that mail.md will follow'] }), mail({ outputs: ['mail.md'] })]));
@@ -938,6 +945,67 @@ describe('task contracts: inputs, outputs and the planned action', () => {
     assert.deepEqual([s.dependsOn, f.dependsOn], [[], [s.id]]);
     const huge = Array.from({ length: 5_000 }, (_, i) => task({ key: `t${i}`, outputs: [`f${i}.md`], acceptanceCriteria: [`Uses f${i - 1}.md`], dependsOn: i ? [`t${i - 1}`] : [] }));
     assert.match(reject(engine, huge), /plan has 5000 tasks; make at most 50/);
+  });
+
+  test('a task that ends in an approval action waits for the work listed before it', () => {
+    const { engine, options } = makeCompany();
+    // Eval run 4 (after M5b): the email was planned from the notes, with nothing tying it to the brief.
+    const goal = must(engine.createGoal('Launch', 100_000));
+    const other = task({ key: 'faq', title: 'Write faq.md', outputs: ['faq.md'] });
+    const later = task({ key: 'later', title: 'Write later.md', outputs: ['later.md'] });
+    const [b, f, m, l] = must(engine.submitPlan(goal.id, 'ava', [brief(), other, mail({ inputs: [], acceptanceCriteria: ['Announces the launch'] }), later]));
+    assert.deepEqual([m.dependsOn, m.after], [[], [b.id, f.id]], 'the email starts after both earlier tasks, without depending on their results');
+    assert.deepEqual([l.dependsOn, l.after], [[], []], 'a task listed after it is not held up');
+    assert.match((engine.start(m.id, 'omar') as any).error, /waiting on 2 earlier tasks to finish/);
+    const order = engine.store.all().filter((e) => e.type === 'plan.dependency_added');
+    assert.deepEqual(order.map((e) => e.data), [{ dependsOn: b.id, via: 'order' }, { dependsOn: f.id, via: 'order' }]);
+    assert.deepEqual(WorkflowEngine.fromEvents(engine.store.all(), { policy: options.policy, now: options.now }).listTasks(), engine.listTasks());
+
+    // Never into a cycle: an earlier task that already waits for the email keeps doing so.
+    const g2 = must(engine.createGoal('g', 100_000));
+    const [first, email] = must(engine.submitPlan(g2.id, 'ava', [task({ key: 'first', dependsOn: ['mail'] }), mail({ inputs: [] })]));
+    assert.deepEqual([first.dependsOn, email.dependsOn, email.after], [[email.id], [], []]);
+  });
+
+  test('a cancelled earlier task does not block a final action; a cancelled input does', () => {
+    const { engine } = makeCompany();
+    // Review of the run-4 fix: the CEO drops an unrelated task, and the email must still be able to go.
+    const goal = must(engine.createGoal('Launch', 100_000));
+    const [b, f, m] = must(engine.submitPlan(goal.id, 'ava', [brief(), task({ key: 'faq', title: 'Write faq.md', outputs: ['faq.md'] }), mail()]));
+    assert.deepEqual([m.dependsOn, m.after], [[b.id], [f.id]]);
+    must(engine.cancelTask(f.id, 'not needed'));
+    assert.match((engine.start(m.id, 'omar') as any).error, /waiting on 1 unfinished dependencies/, 'the brief it reads is still needed');
+    must(engine.start(b.id, 'kai'));
+    must(engine.submitForReview(b.id, 'kai', { summary: 'Done', selfCheck: allMet(b.acceptanceCriteria) }));
+    must(engine.recordReview(b.id, 'rex', { passed: true, score: 1, feedback: '' }));
+    must(engine.start(m.id, 'omar'));
+
+    // Two emails: the second starts after the first, and still can if the CEO cancels the first.
+    const g2 = must(engine.createGoal('g', 100_000));
+    const [m1, m2] = must(engine.submitPlan(g2.id, 'ava', [mail({ key: 'm1', inputs: [] }), mail({ key: 'm2', inputs: [] })]));
+    assert.deepEqual(m2.after, [m1.id]);
+    must(engine.cancelTask(m1.id, 'not needed'));
+    must(engine.start(m2.id, 'omar'));
+  });
+
+  test('only the engine sets "after"; a dependency list longer than any plan is refused, never thrown', () => {
+    const { engine } = makeCompany();
+    const goal = must(engine.createGoal('g', 100_000));
+    const [a, b] = must(engine.submitPlan(goal.id, 'ava', [task({ key: 'a' }), task({ key: 'b', after: ['a'] } as Partial<PlanTask>)]));
+    assert.deepEqual([a.after, b.after], [[], []]);
+    const huge = [task({ key: 'a', dependsOn: Array(300_000).fill('zz') }), mail({ inputs: [] })];
+    const r = engine.submitPlan(must(engine.createGoal('g2', 100_000)).id, 'ava', huge);
+    assert.match((r as any).error, /task "a" dependsOn has 300000 entries; a plan has at most 50 tasks/);
+  });
+
+  test('a criterion that asks for a file in a reserved folder is refused', () => {
+    const { engine } = makeCompany();
+    const goal = must(engine.createGoal('g', 100_000));
+    const plan = [mail({ inputs: [], acceptanceCriteria: ['Email is saved in workspace/outbox/launch_email.md', 'Addresses the team'] })];
+    const r = engine.submitPlan(goal.id, 'ava', plan, { reservedFolders: [['outbox', 'outbox/ is written only by approved email.send actions']] });
+    assert.match((r as any).error, /task "mail" acceptance criterion "Email is saved in workspace\/outbox\/launch_email\.md" asks for a file in outbox\/, which no task can meet: outbox\/ is written only by approved email\.send actions\. Judge the content instead/);
+    // A word that only contains it is fine, and without the server's list nothing is reserved.
+    must(engine.submitPlan(goal.id, 'ava', [mail({ inputs: [], acceptanceCriteria: ['Mentions the sandbox/ and myoutbox/ folders'] })], { reservedFolders: [['outbox', 'x']] }));
   });
 
   test('an estimate over budget is told a total it can reach', () => {
@@ -1011,7 +1079,7 @@ describe('task contracts: inputs, outputs and the planned action', () => {
   test('cancelled tasks close the goal too; a refused submission replays', () => {
     const { engine, options } = makeCompany();
     const goal = must(engine.createGoal('Launch', 100_000));
-    const [b, m] = must(engine.submitPlan(goal.id, 'ava', [brief(), mail({ inputs: [] })]));
+    const [m, b] = must(engine.submitPlan(goal.id, 'ava', [mail({ inputs: [] }), brief()]));
     must(engine.start(m.id, 'omar'));
     assert.equal(engine.submitForReview(m.id, 'omar', { summary: 'x', selfCheck: allMet(m.acceptanceCriteria) }).ok, false);
     assert.equal(engine.store.all().at(-1)!.type, 'task.contract_failed');

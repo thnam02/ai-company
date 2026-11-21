@@ -109,6 +109,7 @@ export class AgentRuntime {
     const available = (a: AgentView | undefined): a is AgentView => !!a && !a.paused && !a.benched;
     const agent = (id: string) => view.agents.find((a) => a.id === id);
     const done = (id: string) => view.tasks.find((t) => t.id === id)?.state === 'done';
+    const finished = (id: string) => ['done', 'cancelled'].includes(view.tasks.find((t) => t.id === id)?.state ?? 'done');
 
     // Reviewers start only once the gateway's automated checks have passed.
     for (const task of view.tasks.filter((t) => t.state === 'review' && t.checkResults !== null)) {
@@ -119,7 +120,7 @@ export class AgentRuntime {
       const owner = agent(task.ownerId);
       if (available(owner)) yield { kind: 'work', agent: owner, task };
     }
-    for (const task of view.tasks.filter((t) => t.state === 'assigned' && t.dependsOn.every(done))) {
+    for (const task of view.tasks.filter((t) => t.state === 'assigned' && t.dependsOn.every(done) && (t.after ?? []).every(finished))) {
       const owner = agent(task.ownerId);
       if (available(owner)) yield { kind: 'work', agent: owner, task };
     }

@@ -105,7 +105,7 @@ export function plannerPrompt(agent: AgentView, goal: Goal, view: CompanyView, n
         'dependsOn lists the keys of tasks whose results this task uses; they must be done first.',
         'inputs lists the workspace files (or folders) the task reads: files listed above, or another task\'s outputs. Use paths exactly as listed (notes/idea.md, not workspace/notes/idea.md).',
         'outputs lists the files the task writes with files.write (e.g. brief.md), not folders; each file has one task that writes it. A task that reads another task\'s output depends on it. An email is not an output file: it is the task\'s finalAction, and outbox/ cannot be written.',
-        'finalAction is {"tool": "<tool>"} for a task that sends or publishes with a tool marked "needs the CEO\'s approval" (one such action per task, and the tool is in requiredTools); for every other task it is null.',
+        'finalAction is {"tool": "<tool>"} for a task that sends or publishes with a tool marked "needs the CEO\'s approval" (one such action per task, and the tool is in requiredTools); for every other task it is null. A task with a finalAction comes after the work it sends: list it after those tasks (it waits for every task listed before it). Acceptance criteria judge the content (e.g. "The email links brief.md"), never a file in outbox/.',
         `costEstimateTokens is your estimate per task (usually 10000–50000); the total of all costEstimateTokens must be at most ${ceiling}, leaving the rest for reviews and rework.`,
       ]),
     ].join('\n'),
@@ -146,9 +146,9 @@ export function roleMemory(agent: AgentView, view: CompanyView, currentTaskId: s
 }
 
 export function workerTask(task: Task, goal: Goal | undefined, view: CompanyView, finalTools: string[], tag: string, memory = ''): string {
-  const deps = task.dependsOn
+  const deps = [...task.dependsOn, ...(task.after ?? [])]
     .map((id) => view.tasks.find((t) => t.id === id))
-    .filter((t): t is Task => !!t)
+    .filter((t): t is Task => !!t && t.state === 'done')
     .map((t) => `${t.title}${t.artifacts.length ? ` (files: ${t.artifacts.join(', ')})` : ''}:\n${fence(tag, 'summary', t.summary ?? '(no summary)')}`);
   const parts = [
     goal ? `The company goal: ${goal.text}` : '',
