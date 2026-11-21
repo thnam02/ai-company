@@ -48,6 +48,7 @@ async function request(method, path, body) {
 export const api = {
   state: () => request('GET', '/state'),
   createGoal: (text, budgetTokens) => request('POST', '/goals', { text, budgetTokens }),
+  closeGoal: (goalId, note) => request('POST', `/goals/${encodeURIComponent(goalId)}/close`, note ? { note } : {}),
   decide: (taskId, approved, note) => request('POST', `/tasks/${encodeURIComponent(taskId)}/approval`, { approved, ...(note ? { note } : {}) }),
   resolve: (taskId, resolution) => request('POST', `/tasks/${encodeURIComponent(taskId)}/resolve`, resolution),
   agent: (agentId, action) => request('POST', `/agents/${encodeURIComponent(agentId)}/${action}`),
@@ -125,9 +126,10 @@ export function connect(hooks) {
       }
       // A refused upgrade looks like any other drop; /state says if the token is still good.
       const s = await refresh();
-      if (!s) return;
+      if (stopped) return;
       const delay = Math.min(10_000, 500 * 2 ** retry++);
-      reconnectTimer = setTimeout(() => open(lastSeq), delay);
+      // Server down: start over (load /state, then stream from the last seq) until it is back.
+      reconnectTimer = setTimeout(s ? () => open(lastSeq) : start, delay);
     };
   };
 
