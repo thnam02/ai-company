@@ -45,6 +45,7 @@ describe('the office view model (M6): what the office shows comes from the serve
     );
     const by = Object.fromEntries(m.agents.map((a: any) => [a.id, a]));
     assert.deepEqual([by.ava.status, by.ava.statusLabel, by.ava.doing], ['thinking', 'Planning', 'Plan me']);
+    assert.equal(by.ava.roleLabel, 'Chief of Staff');
     assert.deepEqual([by.kai.status, by.kai.task.id, by.kai.queue.map((t: any) => t.id)], ['working', 't1', ['t3']]);
     assert.deepEqual([by.zara.status, by.zara.statusLabel], ['blocked', 'Needs your approval']);
     assert.deepEqual([by.rex.status, by.rex.task], ['idle', null]);
@@ -68,7 +69,11 @@ describe('the office view model (M6): what the office shows comes from the serve
   test('the inbox has approvals with the exact action input, and escalations with their reason', () => {
     const m = buildModel(
       state({
-        goals: [GOAL, { ...GOAL, id: 'g2', text: 'Too big', status: 'escalated', escalationReason: 'goal budget exhausted' }],
+        goals: [
+          GOAL,
+          { ...GOAL, id: 'g2', text: 'Too big', status: 'escalated', escalationReason: 'goal budget exhausted' },
+          { ...GOAL, id: 'g3', text: 'Old', status: 'closed', escalationReason: 'every task was cancelled' },
+        ],
         tasks: [
           task({ id: 't2', title: 'Send the launch email', ownerId: 'zara', state: 'awaiting_approval', finalAction: EMAIL }),
           task({ id: 't4', state: 'escalated', escalationReason: 'failed its checks or review 3 times' }),
@@ -83,7 +88,8 @@ describe('the office view model (M6): what the office shows comes from the serve
     assert.equal(m.inbox[1].reason, 'failed its checks or review 3 times');
     assert.deepEqual(m.inbox[1].reassignTo.map((a: any) => a.id), ['zara'], 'only other workers who are not benched');
     assert.equal(m.inbox[2].reason, 'goal budget exhausted');
-    assert.equal(m.stats.needYou, 3);
+    assert.equal(m.stats.needYou, 3, 'a goal the CEO closed no longer needs them');
+    assert.equal(m.goals.find((g: any) => g.id === 'g3')!.statusLabel, 'Closed');
   });
 
   test('the inbox keeps its order as items arrive, so a new card never slides under the CEO\'s click', () => {
@@ -159,6 +165,7 @@ describe('the office view model (M6): what the office shows comes from the serve
     assert.deepEqual(toastFor({ seq: 1, at: 0, type: 'approval.requested', agentId: 'zara', taskId: 't2', data: { action: EMAIL } }, ctx), { text: 'Zara needs your approval: email.send', kind: 'blocked' });
     assert.deepEqual(toastFor({ seq: 2, at: 0, type: 'task.done', agentId: 'kai', taskId: 't1' }, ctx), { text: 'Kai finished “Send the launch email”', kind: 'ok' });
     assert.deepEqual(toastFor({ seq: 3, at: 0, type: 'goal.completed', goalId: 'g1' }, { ...ctx, goalText: () => 'Brief, then email' }), { text: 'Goal done: Brief, then email', kind: 'goal' });
+    assert.deepEqual(toastFor({ seq: 4, at: 0, type: 'goal.closed', goalId: 'g1' }, { ...ctx, goalText: () => 'Brief, then email' }), { text: 'Goal closed: Brief, then email', kind: 'goal' });
     assert.deepEqual(toastFor({ seq: 4, at: 0, type: 'task.escalated', taskId: 't2', data: { reason: 'stuck' } }, ctx), { text: '“Send the launch email” needs you: stuck', kind: 'blocked' });
     assert.equal(toastFor({ seq: 5, at: 0, type: 'task.step', agentId: 'kai', taskId: 't1', data: { tokens: 1 } }, ctx), null);
   });

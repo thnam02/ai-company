@@ -73,8 +73,11 @@ export interface Limits {
   maxReplans: number;
 }
 
-/** open: waiting for a plan · planned: a plan was accepted · escalated: the CEO must step in. */
-export type GoalStatus = 'open' | 'planned' | 'done' | 'escalated';
+/**
+ * open: waiting for a plan · planned: a plan was accepted · escalated: the CEO
+ * must step in · closed: the CEO closed an escalated goal (nothing more runs).
+ */
+export type GoalStatus = 'open' | 'planned' | 'done' | 'escalated' | 'closed';
 
 export interface Goal {
   id: string;

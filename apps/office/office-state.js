@@ -28,7 +28,7 @@ const TASK_STATE_LABEL = {
   cancelled: 'Cancelled',
 };
 
-const GOAL_STATUS_LABEL = { open: 'Planning', planned: 'In progress', done: 'Done', escalated: 'Needs you' };
+const GOAL_STATUS_LABEL = { open: 'Planning', planned: 'In progress', done: 'Done', escalated: 'Needs you', closed: 'Closed' };
 
 /** Where an agent sits: the CEO's roles are free text, so this guesses from the words in it. */
 export function deptFor(agent) {
@@ -41,7 +41,14 @@ export function deptFor(agent) {
   return 'lib';
 }
 
-const roleLabel = (role) => String(role ?? '').replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+const SMALL_WORDS = new Set(['of', 'and', 'the', 'for', 'to', 'a', 'an', 'in', 'on']);
+/** "chief-of-staff" → "Chief of Staff". */
+const roleLabel = (role) =>
+  String(role ?? '')
+    .split(/[-_\s]+/)
+    .filter(Boolean)
+    .map((w, i) => (i > 0 && SMALL_WORDS.has(w.toLowerCase()) ? w.toLowerCase() : w[0].toUpperCase() + w.slice(1)))
+    .join(' ');
 
 /** A rough bar for a task, from its state only (the engine does not know "percent done"). */
 function progress(t) {
@@ -295,6 +302,8 @@ export function toastFor(e, ctx) {
       return { text: `${ctx.agentName(e.agentId)} finished “${ctx.taskTitle(e.taskId)}”`, kind: 'ok' };
     case 'goal.completed':
       return { text: `Goal done: ${ctx.goalText ? ctx.goalText(e.goalId) : ''}`, kind: 'goal' };
+    case 'goal.closed':
+      return { text: `Goal closed: ${ctx.goalText ? ctx.goalText(e.goalId) : ''}`, kind: 'goal' };
     case 'action.failed':
       return { text: `${d.tool ?? 'An action'} failed: ${clip(d.detail, 90)}`, kind: 'blocked' };
     default:

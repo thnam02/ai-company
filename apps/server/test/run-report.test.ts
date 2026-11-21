@@ -91,6 +91,15 @@ describe('run report', () => {
     assert.equal(byId[stuck.id].escalationReason, 'Kai: cannot be done');
   });
 
+  test('a goal the CEO closed is reported as closed', () => {
+    const engine = new WorkflowEngine({ policy: makePolicy(), limits: TEST_CONFIG.limits });
+    registerTestAgents(engine);
+    const goal = must(engine.createGoal('Too big', 1_000));
+    must(engine.recordGoalStep(goal.id, 'ava', 1_000));
+    must(engine.closeGoal(goal.id));
+    assert.deepEqual(buildRunReport(engine.store.all()).goals.map((g) => g.status), ['closed']);
+  });
+
   test('a failed check run counts against the first try and shows in the task row', () => {
     const engine = new WorkflowEngine({ policy: makePolicy(), limits: TEST_CONFIG.limits, strictReview: true });
     registerTestAgents(engine);

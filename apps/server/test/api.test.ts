@@ -170,6 +170,21 @@ describe('the office page and usage (M6)', () => {
 });
 
 describe('CEO actions', () => {
+  test('close an escalated goal (M6)', async () => {
+    const { engine, call } = await start();
+    const goal = must(engine.createGoal('Ship it', 1_000));
+    must(engine.recordGoalStep(goal.id, 'ava', 1_000));
+    assert.equal((await call('POST', `/goals/${goal.id}/close`, { note: 5 })).status, 400);
+    const closed = await call('POST', `/goals/${goal.id}/close`, { note: 'Too big for now' });
+    assert.equal(closed.status, 200);
+    assert.equal(closed.body.status, 'closed');
+    assert.equal(engine.store.all().at(-1)!.type, 'goal.closed');
+    const again = await call('POST', `/goals/${goal.id}/close`, {});
+    assert.equal(again.status, 409);
+    assert.match(again.body.error, /goal is closed, not escalated/);
+    assert.equal((await call('POST', '/goals/nope/close', {})).status, 404);
+  });
+
   test('create goal and read it back in /state', async () => {
     const { call } = await start();
     const created = await call('POST', '/goals', { text: 'Launch the site', budgetTokens: 50_000 });

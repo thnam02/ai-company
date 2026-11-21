@@ -292,6 +292,14 @@ export function createCompanyServer(options: ServerOptions): CompanyServer {
     ],
     [
       'POST',
+      /^\/goals\/([^/]+)\/close$/,
+      async ({ params: [goalId], body }) => {
+        if (body.note !== undefined && typeof body.note !== 'string') throw new HttpError(400, 'expected { note?: string }');
+        return { body: await command(() => engine.closeGoal(goalId, body.note)) };
+      },
+    ],
+    [
+      'POST',
       /^\/tasks\/([^/]+)\/approval$/,
       async ({ params: [taskId], body }) => {
         if (typeof body.approved !== 'boolean' || (body.note !== undefined && typeof body.note !== 'string')) {

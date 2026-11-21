@@ -311,6 +311,23 @@ export class WorkflowEngine {
   }
 
   /**
+   * The CEO closes an escalated goal: it leaves the inbox and nothing more
+   * runs for it (an escalated goal has no unfinished task). The note is for the record.
+   */
+  closeGoal(goalId: string, note?: string): Result<Goal> {
+    const goal = this.goals.get(goalId);
+    if (!goal) return fail(`unknown goal "${goalId}"`);
+    if (note !== undefined && typeof note !== 'string') return fail('note must be text');
+    if (goal.status !== 'escalated') return fail(`goal is ${goal.status}, not escalated`);
+    // Never true today; if a new escalation path ever leaves live work, refuse instead of hiding it.
+    if ([...this.tasks.values()].some((t) => t.goalId === goalId && t.state !== 'done' && t.state !== 'cancelled')) {
+      return fail('goal has unfinished tasks: resolve or cancel them first');
+    }
+    this.emit('goal.closed', { goalId, data: note?.trim() ? { note: note.trim() } : {} });
+    return ok({ ...this.goals.get(goalId)! });
+  }
+
+  /**
    * Gate 1. The orchestrator proposes a plan; the engine validates it or
    * rejects it with reasons. After `maxReplans` re-plans the goal escalates.
    * The server looks at the workspace (the engine does no I/O):
@@ -816,7 +833,7 @@ export class WorkflowEngine {
 
   /**
    * After a task finishes (done, cancelled) or its released action records a
-   * result: a planned goal whose tasks are all finished is closed. It is done
+   * result: a planned goal whose tasks are all finished is settled. It is done
    * only when every released action succeeded and every planned action that
    * needed approval reached the CEO; otherwise it escalates. While a released
    * action has no result yet, the goal waits.
@@ -1093,6 +1110,9 @@ export class WorkflowEngine {
         break;
       case 'goal.completed':
         this.goals.get(e.goalId!)!.status = 'done';
+        break;
+      case 'goal.closed':
+        this.goals.get(e.goalId!)!.status = 'closed';
         break;
       case 'approval.granted':
         break;

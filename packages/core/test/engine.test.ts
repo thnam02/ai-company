@@ -393,6 +393,42 @@ describe('goal steps: orchestrator and reviewer turns are recorded', () => {
     assert.equal(g.status, 'escalated');
     assert.equal(g.escalationReason, 'goal budget exhausted');
   });
+
+  test('the CEO closes an escalated goal, so it leaves the inbox (M6)', () => {
+    const { engine, options } = makeCompany();
+    // An escalated goal's tasks are all finished: here its only task was cancelled.
+    const { task: t, goal } = startedTask(engine);
+    must(engine.cancelTask(t.id, 'not needed'));
+    assert.equal(engine.getGoal(goal.id)!.status, 'escalated');
+
+    must(engine.closeGoal(goal.id, 'Not worth more budget'));
+    assert.equal(engine.getGoal(goal.id)!.status, 'closed');
+    const closed = engine.store.all().at(-1)!;
+    assert.equal(closed.type, 'goal.closed');
+    assert.deepEqual(closed.data, { note: 'Not worth more budget' });
+    // A goal stopped before it had a plan closes too.
+    const unplanned = must(engine.createGoal('Ship it', 1_000));
+    must(engine.recordGoalStep(unplanned.id, 'ava', 1_000));
+    must(engine.closeGoal(unplanned.id));
+    assert.deepEqual(engine.store.all().at(-1)!.data, {});
+
+    // Only an escalated goal can be closed, once.
+    assert.match((engine.closeGoal(goal.id) as any).error, /goal is closed, not escalated/);
+    assert.match((engine.closeGoal('nope') as any).error, /unknown goal/);
+    const open = must(engine.createGoal('Another', 1_000));
+    assert.match((engine.closeGoal(open.id) as any).error, /goal is open, not escalated/);
+    // No command escalates a goal with live work; a log that did is refused, not hidden.
+    const busy = makeCompany();
+    const { goal: g2 } = startedTask(busy.engine);
+    const last = busy.engine.store.all().at(-1)!;
+    const forged = WorkflowEngine.fromEvents([...busy.engine.store.all(), { seq: last.seq + 1, at: last.at, type: 'goal.escalated', goalId: g2.id, data: { reason: 'test' } }], { policy: busy.options.policy, now: busy.options.now });
+    assert.match((forged.closeGoal(g2.id) as any).error, /goal has unfinished tasks/);
+    assert.match((engine.closeGoal(open.id, 5 as any) as any).error, /note must be text/);
+
+    const rebuilt = WorkflowEngine.fromEvents(engine.store.all(), { policy: options.policy, now: options.now });
+    assert.deepEqual(rebuilt.listGoals(), engine.listGoals());
+    assert.deepEqual(rebuilt.listTasks(), engine.listTasks());
+  });
 });
 
 describe('artifacts and the final-action execution record', () => {

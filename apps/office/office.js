@@ -475,7 +475,8 @@ function inboxHTML(item, inline){
     return `<div class="appr esc ${inline?'inline':''}" data-task="${esc(item.id)}">${who}<div class="what">Stuck: ${esc(item.title)}</div><div class="ctx">${esc(item.reason)}</div>` +
       `<div class="acts"><button class="btn-ok" data-retry="${esc(item.id)}">Retry</button><button class="btn-no" data-cancel="${esc(item.id)}">Cancel task</button>${opts ? `<select>${opts}</select><button class="btn-no" data-reassign="${esc(item.id)}">Reassign</button>` : ''}</div></div>`;
   }
-  return `<div class="appr esc"><div class="what">Goal stopped: ${esc(item.title)}</div><div class="ctx">${esc(item.reason)}. Give the company a new goal (with a bigger budget if it ran out).</div></div>`;
+  return `<div class="appr esc" data-goal="${esc(item.id)}"><div class="what">Goal stopped: ${esc(item.title)}</div><div class="ctx">${esc(item.reason)}. Give the company a new goal (with a bigger budget if it ran out), then close this one.</div>` +
+    `<div class="acts"><button class="btn-no" data-close="${esc(item.id)}">Close goal</button></div></div>`;
 }
 /** Notes typed into inbox cards, kept across re-renders. */
 const notes = new Map();
@@ -496,6 +497,8 @@ function renderInbox(){
 }
 function onInboxClick(e){
   const b = e.target.closest('button'); if (!b) return;
+  // No toast here: the goal.closed event brings one.
+  if (b.dataset.close){ act(b, () => api.closeGoal(b.dataset.close)); return; }
   const card = b.closest('[data-task]'); if (!card) return;
   const id = card.dataset.task;
   if (b.dataset.approve) act(b, () => api.decide(id, true), 'Approved: the action runs now');
