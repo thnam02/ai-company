@@ -46,7 +46,7 @@ Agents send requests up to the control plane, which checks them against the rule
 | SQLite and Postgres event stores, HTTP + WebSocket API | `apps/server` | Done |
 | Orchestrator, worker, reviewer agent loops, model providers | `packages/agents` | Done: scripted models (M3a), live on `qwen3:8b` (M3b) |
 | Tool gateway: executors, workspace tools, credentials, timeouts, retries, rate limits | `packages/gateway` | Done (M4); real connectors come with the departments (M7) |
-| 3D office UI | `apps/office` | Prototype (simulated agents) |
+| 3D office UI | `apps/office` | Live: served by the server, driven by `/state` and `/stream` (M6) |
 
 ## Agent roles
 
@@ -186,12 +186,12 @@ The server hosts the engine for one company. Configuration (tools and tiers, `au
 
 Environment: `CEO_TOKEN` (16+ characters) is required. Optional: `DATA_DIR` (SQLite log, agent checkpoints and tool credentials in `credentials.json`, default `<repo>/data`), `AGENTS` (`off` starts the server without the agent runtime; default `on`), `WORKSPACE_DIR` (the only folder agents' file tools reach, default `<repo>/workspace`), `OLLAMA_URL` (default `http://127.0.0.1:11434`), `ANTHROPIC_API_KEY` (enables `claude:` models; optional), `DATABASE_URL` and `DB_SCHEMA` (Postgres, schema default `public`), `HOST` (default `127.0.0.1`), `PORT` (default `4100`) and `COMPANY_CONFIG`. The server logs which store it uses but never the database URL.
 
-`GET /health` is open. Every other route needs `Authorization: Bearer <CEO_TOKEN>`; the token is never accepted in an HTTP query string, which would leak into access logs. Engine refusals return 409 (or 404 for an unknown id) with the engine's reason.
+`GET /health` and the office page's own files (below) are open. Every other route needs `Authorization: Bearer <CEO_TOKEN>`; the token is never accepted in an HTTP query string, which would leak into access logs. Engine refusals return 409 (or 404 for an unknown id) with the engine's reason.
 
 | Method and path | Engine command |
 | --- | --- |
 | `GET /health` | None: `{ ok }`, 503 once the server has gone fatal |
-| `GET /state` | Snapshot of agents, goals, tasks, kill-switch state and the `seq` it reflects |
+| `GET /state` | Snapshot of agents, goals, tasks, kill-switch state and the `seq` it reflects, plus `usage` (tokens and cost per agent, from the log) and the CEO's `pricing` |
 | `GET /events?since=<seq>` | Up to 1,000 durable events after `seq` |
 | `POST /goals` `{ text, budgetTokens }` | `createGoal` |
 | `POST /tasks/:id/approval` `{ approved, note? }` | `decideApproval`; a released final action is handed to the tool gateway after the approval is durable, never run by the caller, and its result is recorded (`action.executed` / `action.failed`). Only the workspace tools have executors so far; an action for any other tool is recorded as failed |
@@ -200,6 +200,10 @@ Environment: `CEO_TOKEN` (16+ characters) is required. Optional: `DATA_DIR` (SQL
 | `POST /company/pause` `{ reason? }` · `/company/resume` | Kill switch: `pauseCompany` · `resumeCompany` |
 
 **Event stream.** `GET /stream?since=<seq>` upgrades to a WebSocket. Each message is one `EngineEvent` as JSON: first the backlog after `since`, then live events, in `seq` order with no gaps or repeats and only after they are durable. A client that reconnects with the last `seq` it saw resumes exactly where it stopped. Browsers, which cannot set headers on a WebSocket, may pass the token as `?token=` on this path only. Close code 4409 means the resume point is ahead of the log; 4429 means the client fell too far behind and should reconnect.
+
+**The office (M6).** The server serves the 3D office at `/` (and `office.css`, `office.js`, `office-state.js`, `api.js`, and Three.js from `node_modules` under `/vendor/`), read once at boot from a fixed list: no path from the URL reaches the file system. These files hold no data, so they need no token; the page asks the CEO for the token, keeps it in `sessionStorage` (gone when the tab closes) and sends it as a Bearer header to the API (and as `?token=` on `/stream` only). The page loads nothing from other hosts: a Content-Security-Policy allows scripts and connections only from this server, forbids inline scripts, framing, `<base>` and form posts, and `nosniff` and `no-referrer` are set. The page never changes state itself: approvals, escalation resolutions, agent pause/resume/unbench, the kill switch and new goals call the API routes above, and what it shows is rebuilt from `/state` (reloaded after each burst of events) and the last 400 events (for the activity logs). All agent-written text is escaped before it is shown. The boot log prints the office URL, never the token.
+
+**Usage and cost.** Each model turn records its prompt/output split (`task.step`, `task.usage`, `goal.step` carry `{ tokens, input, output }`; a split that does not add up is refused). The server tallies tokens per agent from the log and prices them with the CEO's `pricing` config: USD per million prompt and output tokens, keyed by `"<provider>:<model>"` or `"<provider>"` (`{ "ollama": { "input": 0, "output": 0 } }` ships in the configs). A turn is priced with the model the agent had when it was recorded. A model with no price is shown as unpriced, never as free; an older turn without a split is priced at the higher rate and marked as an estimate. Claude prices are not shipped: the CEO adds them from Anthropic's price list. Two simplifications: Claude's cache reads and writes are counted as prompt tokens at the full prompt rate, so a cached turn's cost is overstated; and only the current `pricing` is kept, so changing a price re-prices every past turn.
 
 **Stuck timer.** Every 30 s the server calls `checkStuck()` through the same command queue.
 
@@ -248,7 +252,7 @@ The only code that runs tools ([ADR 0004](decisions/0004-tool-gateway.md)). It r
 
 ## Observability and improvement
 
-- **Live view.** The 3D office subscribes to the event stream; each avatar's animation and status light come from its latest events.
+- **Live view (M6).** The 3D office reads `/state` and subscribes to the event stream. Each avatar sits at a desk in a department guessed from its role, and its status light comes from its tasks: working, planning or reviewing, waiting for review, needs you (approval or escalation), paused or benched. The reviewer walks to the desk of the work it reviews, and a newly accepted plan gathers its owners in the meeting room for a short kickoff (live events only). The inspector shows each agent's activity from the event log, tokens and cost.
 - **Traces.** Every agent step records model call, tool calls, tokens, cost and duration.
 - **Replay.** A timeline scrubber replays any goal from its events.
 - **Cost dashboard.** Spend per agent, department, goal and day ("payroll").

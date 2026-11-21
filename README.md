@@ -8,9 +8,9 @@ The core rule: **LLMs propose, deterministic code decides.** Agents can't change
 
 | Part | Where | Status |
 | --- | --- | --- |
-| Control plane: workflow engine, policy, limits, event log | `packages/core` | ✅ Done, 89 tests |
-| 3D office UI | `apps/office` | 🟡 Prototype with simulated agents |
-| Server, SQLite or Postgres, WebSocket | `apps/server` | ✅ Done, 116 tests (101 without Postgres) |
+| Control plane: workflow engine, policy, limits, event log | `packages/core` | ✅ Done, 90 tests |
+| 3D office UI | `apps/office` | ✅ Live office served by the server: approvals inbox, kill switch, agent inspector with activity, tokens and cost (M6), 10 tests |
+| Server, SQLite or Postgres, WebSocket | `apps/server` | ✅ Done, 123 tests (108 without Postgres) |
 | Agent runtime: orchestrator, workers, reviewer on Ollama or Claude models | `packages/agents` | ✅ Done, 29 tests plus end-to-end server tests with scripted models (M3a); the test team passes live on `qwen3:8b` (M3b) |
 | Tool gateway: runs every tool after the engine allows it, records results, holds credentials, timeouts, retries, rate limits | `packages/gateway` | ✅ Done, 46 tests (M4, M5) |
 | Reviewer rubric and automated checks (content, email) before review | `packages/gateway`, `packages/agents` | ✅ Done (M5); code checks come with M7 |
@@ -25,7 +25,6 @@ Requires Node 22.18 or newer (runs TypeScript directly, no build step).
 npm install
 npm test             # all tests; Postgres store tests are skipped unless DATABASE_URL is set
 npm run typecheck
-npm run office       # serve the 3D office prototype, then open the printed URL
 npm run eval -- 10   # run the live test-team goal 10 times on qwen3:8b (needs Ollama) and write a report to docs/runs/
 ```
 
@@ -36,6 +35,8 @@ export CEO_TOKEN=$(openssl rand -hex 24)
 npm run server       # http://127.0.0.1:4100; call it with "Authorization: Bearer $CEO_TOKEN"
 ```
 
+Open http://127.0.0.1:4100/ for the 3D office and sign in with your `CEO_TOKEN`. Give the company a goal at the bottom; approvals and escalations land in the Inbox, and "Stop all work" pauses every agent.
+
 The agents start with the server. They need [Ollama](https://ollama.com) running with `ollama pull qwen3:8b`; until it is, they wait and retry. Set `AGENTS=off` to run the server without them, and `ANTHROPIC_API_KEY` to let agents use `claude:` models.
 
 Agents work only inside `./workspace` (set `WORKSPACE_DIR` to change it). The fake `email.send` writes emails to `workspace/outbox/` instead of sending them, and only after you approve them.
@@ -43,8 +44,6 @@ Agents work only inside `./workspace` (set `WORKSPACE_DIR` to change it). The fa
 Agents never run tools themselves: the tool gateway runs every call after the control plane allows it and records the result. Timeouts, retries and rate limits are set per tool in the company config. Tool logins go in `data/credentials.json` (`{ "name": "value" }`, readable only by you: `chmod 600`). They never reach an agent, an event or a log.
 
 To use Postgres instead, set `DATABASE_URL` (e.g. `postgres://localhost/ai_company`). To run the Postgres store tests, and the crash/restart tests against Postgres as well as SQLite, point `DATABASE_URL` at a disposable database (each test uses its own schema and drops it).
-
-You can also open `apps/office/index.html` directly in a browser.
 
 ## How the control plane works
 
@@ -94,7 +93,7 @@ Start a session in the repo root and run `/milestone` to build the next mileston
 packages/core/   control plane (engine, policy, plan validation, state machine, event log) + tests
 packages/agents/ agent runtime: model providers (Ollama, scripted), workspace tools, orchestrator/worker/reviewer loops + tests
 apps/server/     SQLite (default) and Postgres event stores, CEO HTTP API, WebSocket event stream, stuck timer, agent port + tests
-apps/office/     3D office prototype (Three.js, single file)
+apps/office/     3D office (Three.js), served by the server: view model, API client + tests
 docs/            architecture, roadmap, decision records
 .claude/         Claude Code commands, subagent and permissions
 ```

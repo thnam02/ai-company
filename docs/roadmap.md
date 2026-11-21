@@ -161,11 +161,14 @@ The two failed M5 live runs were planning and protocol failures, not truncation:
   - the prompt-size estimate left out earlier tool-call arguments
 - [x] Eval after the fixes: 4 of 5 runs passed on `qwen3:8b` (median 4.3 min, 11,710 tokens; peak prompt 2,312 of 12,288). None of the fixed failures came back. The one failure finished the goal correctly, but the plan built the email from the notes instead of the brief, so nothing made it wait for the brief ([report](runs/2026-11-21-eval-qwen3-8b.md)). Fixed since: both causes (see the run-4 fix above). Not yet re-run live
 
-## [ ] M6 · 3D office on real data (`apps/office`)
+## [x] M6 · 3D office on real data (`apps/office`)
 
-- [ ] Replace the simulation with the WebSocket event stream from M2
-- [ ] Approvals inbox and kill switch call the M2 API
-- [ ] Agent inspector shows real logs, tokens and cost
+- [x] Replace the simulation with the WebSocket event stream from M2: the server serves the office (no CDN: Three.js comes from `node_modules`), the CEO signs in with the token, and the office is rebuilt from `/state` plus `/stream` (resumes from the last `seq`, reloads on a reset log). A pure view model (`office-state.js`) decides what each avatar, list and log shows, and is tested
+- [x] Approvals inbox and kill switch call the M2 API: the inbox shows exactly what an action will run (an email's recipient, subject and body), with approve, reject with a note, and retry, cancel or reassign for escalations; agents can be paused, resumed and unbenched; "Stop all work" pauses the company
+- [x] Agent inspector shows real logs, tokens and cost: activity lines from the event log, tokens split into prompt and output (now recorded per model turn), and cost from a new `pricing` config (local models $0; unpriced models are said to be unpriced)
+- [x] Checked live on `qwen3:8b`: a goal from the office was planned, kicked off, worked, reviewed and reached the approval inbox, and survived a server restart
+- [x] Hardened after review: the inbox keeps arrival order and its buttons wait a moment after it changes, so a click never lands on a card that just moved; typed notes survive updates; an email approval shows every field it will send; no WebGL shows a message instead of a blank page
+- [x] 18 new tests (283 in total without Postgres): core 90, agents 29, gateway 46, server 108 without Postgres, office 10
 
 ## [ ] M7 · More departments
 
