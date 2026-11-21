@@ -87,7 +87,7 @@ describe('automated checks (M5)', () => {
     assert.match(r['email.recipients'].detail, /"nobody" is not an email address/);
     assert.doesNotMatch(r['email.recipients'].detail, /team@example\.com/);
     assert.match(r['email.body'].detail, /placeholder: "\{\{name\}\}"/);
-    assert.match(r['email.body'].detail, /"brief\.md" is not a web link a recipient can open/);
+    assert.match(r['email.body'].detail, /"brief\.md" is not a web link a recipient can open \(workspace files are not sent with the email\): remove the link and name the file in plain text/);
     assert.match(byName(runChecks({ artifacts: [], finalAction: email({ body: 'word '.repeat(21) }) }, ws, rules))['email.body'].detail, /21 words \(at most 20\)/);
     assert.ok(byName(runChecks({ artifacts: [], finalAction: email({ to: 'CEO@ACME.test' }) }, ws, rules))['email.recipients'].ok, 'addresses match case-insensitively');
   });

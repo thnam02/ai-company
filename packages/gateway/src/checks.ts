@@ -126,7 +126,14 @@ function emailChecks(input: unknown, rules: CheckSettings['email']): CheckResult
   const bodyProblems = n > rules.maxBodyWords ? [`the body has ${n} words (at most ${rules.maxBodyWords})`] : [];
   bodyProblems.push(...placeholder('the body', body), ...placeholder('the subject', e.subject as string));
   // A recipient cannot open a workspace path: links must be web or mail links.
-  bodyProblems.push(...links(body, (target) => (/^(https?:|mailto:)/i.test(target) ? checkLink(target, '', null) : `"${target}" is not a web link a recipient can open`)));
+  // A workspace file is not sent with the email, so a link to it is dead for the recipient. Say what works instead.
+  bodyProblems.push(
+    ...links(body, (target) =>
+      /^(https?:|mailto:)/i.test(target)
+        ? checkLink(target, '', null)
+        : `"${target}" is not a web link a recipient can open (workspace files are not sent with the email): remove the link and name the file in plain text, e.g. "the brief (brief.md)", or use a full https:// link`,
+    ),
+  );
   results.push(result('email.body', bodyProblems, `${n} words, no placeholders, links are web links`));
   return results;
 }
