@@ -179,4 +179,12 @@ describe('company config: the shop section (ADR 0006)', () => {
     assert.throws(() => parseCompanyConfig({ ...base(), tools: [...base().tools, ...shopTools] }), /tool "shop\.kb" needs a "shop" section/);
     assert.throws(() => parseCompanyConfig({ ...base(), tools: [...base().tools, { name: 'shop.draft_reply', tier: 2 }], shop: {} }), /"shop\.draft_reply" is a shop proposal: its tier must be 3/);
   });
+
+  test('the shop team config loads: six agents, every role has notes, proposals are tier 3', () => {
+    const c = loadCompanyConfig(fileURLToPath(new URL('../config/shop-team.json', import.meta.url)));
+    assert.deepEqual(c.agents.map((a) => [a.id, a.kind]), [['minh', 'orchestrator'], ['an', 'worker'], ['bao', 'worker'], ['chi', 'worker'], ['dung', 'worker'], ['lam', 'reviewer']]);
+    for (const a of c.agents) assert.ok(c.roleNotes[a.role], `notes for ${a.role}`);
+    assert.deepEqual(c.tools.filter((t) => t.name.startsWith('shop.propose') || t.name === 'shop.draft_reply').map((t) => t.tier), [3, 3, 3, 3, 3]);
+    assert.equal(c.shop!.timezone, 'Asia/Ho_Chi_Minh');
+  });
 });

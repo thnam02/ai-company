@@ -29,6 +29,8 @@ describe('the office view model (M6): what the office shows comes from the serve
     assert.equal(deptFor({ kind: 'worker', role: 'researcher' }), 'lib');
     assert.equal(deptFor({ kind: 'reviewer', role: 'reviewer' }), 'lib');
     assert.equal(deptFor({ kind: 'worker', role: 'something-new' }), 'lib');
+    // The shop team (ADR 0006).
+    assert.deepEqual(['shop-analyst', 'shop-growth', 'shop-content', 'shop-support'].map((role) => deptFor({ kind: 'worker', role })), ['lib', 'mkt', 'mkt', 'sup']);
   });
 
   test("each agent's status follows its tasks and goals", () => {

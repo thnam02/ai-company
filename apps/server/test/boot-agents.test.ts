@@ -8,8 +8,10 @@ import { ScriptedProvider } from '@ai-company/agents';
 import { inspect } from 'node:util';
 import { boot, configFromEnv, modelProviders } from '../src/boot.ts';
 import { SqliteCheckpointStore } from '../src/sqlite-checkpoint-store.ts';
+import { ShopStore } from '../src/shop/store.ts';
 
 const TEST_TEAM = fileURLToPath(new URL('../config/test-team.json', import.meta.url));
+const SHOP_TEAM = fileURLToPath(new URL('../config/shop-team.json', import.meta.url));
 const REPO = fileURLToPath(new URL('../../../', import.meta.url));
 const TOKEN = 'boot-agents-token-0123456789';
 
@@ -129,5 +131,32 @@ describe('booting with agents', () => {
     }
     // Stopped cleanly: the files can be opened again.
     SqliteCheckpointStore.open({ path: join(dir, 'data', 'agents.db') }).close();
+  });
+
+  test('the shop team boots: shop.db in DATA_DIR, the roster from shop-team.json, schedule goals tagged once', async () => {
+    const config = configFromEnv({ CEO_TOKEN: TOKEN, AGENTS: 'off', DATA_DIR: join(dir, 'data'), WORKSPACE_DIR: join(dir, 'workspace'), COMPANY_CONFIG: SHOP_TEAM, PORT: '0' });
+    const state = async (url: string) => (await fetch(`${url}/state`, { headers: { authorization: `Bearer ${TOKEN}` } })).json() as Promise<any>;
+    let running = await boot(config, { onFatal: () => {} });
+    let goals: string[];
+    try {
+      assert.ok(existsSync(join(dir, 'data', 'shop.db')), 'the shop data lives outside the workspace');
+      const s = await state(running.url);
+      assert.deepEqual(s.agents.map((a: any) => a.id).sort(), ['an', 'bao', 'chi', 'dung', 'lam', 'minh']);
+      goals = s.goals.map((g: any) => g.text);
+      // Which schedules are due depends on the time of day; each one that opened is tagged.
+      for (const text of goals) assert.match(text, /\n\[shop-schedule [a-z-]+ \d{4}-\d{2}-\d{2}\]$/);
+    } finally {
+      await running.stop();
+    }
+    // A restart on the same day opens nothing twice; the store was closed cleanly.
+    ShopStore.open(join(dir, 'data', 'shop.db')).close();
+    running = await boot(config, { onFatal: () => {} });
+    try {
+      const again = (await state(running.url)).goals.map((g: any) => g.text);
+      assert.ok(again.length >= goals.length && again.slice(0, goals.length).every((t: string, i: number) => t === goals[i]));
+      assert.equal(new Set(again).size, again.length, 'no goal opened twice');
+    } finally {
+      await running.stop();
+    }
   });
 });
