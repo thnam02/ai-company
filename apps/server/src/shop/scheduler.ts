@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { Goal, WorkflowEngine } from '@ai-company/core';
 import { daysBefore, fmt, round, stockDays, unitEconomics, type Channel, type DailyMetric, type ShopData } from '@ai-company/gateway';
 import type { MonitorSettings, ShopConfig } from './config.ts';
@@ -41,8 +42,11 @@ export function localTime(now: Date, timezone: string): LocalTime {
   return { date: `${parts.year}-${parts.month}-${parts.day}`, time: `${parts.hour}:${parts.minute}`, weekday: WEEKDAYS.indexOf(parts.weekday) };
 }
 
-/** A tag word: imported SKUs and competitor names may hold spaces or brackets. */
-const word = (s: string) => s.replace(/[\s\[\]]+/g, '_').slice(0, 60) || '_';
+/** A tag word: competitor names may hold spaces or brackets. A long one keeps a hash, so two names never share a tag. */
+const word = (s: string) => {
+  const w = s.replace(/[\s\[\]]+/g, '_') || '_';
+  return w.length <= 60 ? w : `${w.slice(0, 50)}~${createHash('sha256').update(s).digest('hex').slice(0, 9)}`;
+};
 /** Imported names in goal text: one line, short. Goals are read by the orchestrator. */
 const name = (s: string) => s.replace(/\s+/g, ' ').trim().slice(0, 40);
 const pct = (n: number) => `${round(n * 100, 1)}%`;
@@ -250,6 +254,7 @@ export function startShopTimer(o: ShopTimerOptions): ShopTimer {
       for (const r of plan.open) {
         const created = o.engine.createGoal(`${r.text}\n${tagOf(r)}`, r.budgetTokens);
         if (created.ok) opened.push(created.value);
+        else log(`shop could not open ${tagOf(r)}: ${created.error}`);
       }
       return { opened, waiting: plan.waiting };
     });

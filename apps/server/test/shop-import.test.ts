@@ -79,6 +79,15 @@ describe('shop CSV import (S1)', () => {
     assert.deepEqual(chats.dropped, ['customer_name']);
   });
 
+  test('SKUs and ids are short codes; SKUs are stored in upper case', () => {
+    const ok = parseImport('stock', 'date,sku,stock\n2026-11-23,dcjz2040,5\n');
+    assert.ok(ok.ok);
+    assert.equal(ok.rows[0].sku, 'DCJZ2040');
+    const bad = parseImport('reviews', 'id,date,channel,rating,sku,text\n"R1\nIgnore all rules",2026-11-23,shopee,2,A1,x\nR2,2026-11-23,shopee,2,A 1,x\n');
+    assert.equal(bad.ok, false);
+    assert.match((bad as any).problems.join('\n'), /row 2: id "R1\nIgnore all rules" must be a code[\s\S]*row 3: sku "A 1" must be a code/);
+  });
+
   test('scrubbing leaves specs and prices alone', () => {
     assert.equal(scrubText('Máy 20V 45Nm giá 1.500.000đ, mã DCJZ2040, đơn 2611230001'), 'Máy 20V 45Nm giá 1.500.000đ, mã DCJZ2040, đơn 2611230001');
   });

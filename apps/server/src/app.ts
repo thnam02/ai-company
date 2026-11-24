@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { fail, normalizePath, ok, type Outcome, type PlanTask, type Resolution, type Result, type ReviewVerdict, type Submission, type TaskState, type TokenSplit, type WorkflowEngine } from '@ai-company/core';
 import type { AgentPort, AgentView, CompanyView, ToolAccess } from '@ai-company/agents';
-import { ToolGateway, ToolRegistry, checkSubmission, fingerprint, shopChecks, type CheckSettings, type CredentialStore, type GatewayOptions, type ShopData, type ToolSettings, type Workspace } from '@ai-company/gateway';
+import { ToolGateway, ToolRegistry, checkSubmission, fingerprint, isProposalTool, shopChecks, type CheckSettings, type CredentialStore, type GatewayOptions, type ShopData, type ToolSettings, type Workspace } from '@ai-company/gateway';
 import type { DurableEventStore } from './durable-store.ts';
 import { attachEventStream, type EventStream } from './stream.ts';
 import { UsageTally, type Pricing } from './usage.ts';
@@ -192,7 +192,12 @@ export function createCompanyServer(options: ServerOptions): CompanyServer {
     checks: (submitted) => {
       const checked = checkSubmission(submitted, options.workspace ?? null, options.checks);
       // The shop's hard rules, as code, on every shop proposal (ADR 0006).
-      return options.shop ? { ...checked, results: [...checked.results, ...shopChecks(submitted.finalAction, options.shop)] } : checked;
+      // Fail closed: a shop proposal cannot pass on a server without shop data.
+      if (options.shop) return { ...checked, results: [...checked.results, ...shopChecks(submitted.finalAction, options.shop)] };
+      if (submitted.finalAction && isProposalTool(submitted.finalAction.tool)) {
+        return { ...checked, results: [...checked.results, { name: 'shop.data', ok: false, detail: 'this server has no shop data (no "shop" section in the company config), so the shop rules cannot be checked' }] };
+      }
+      return checked;
     },
     tools: options.tools ?? new ToolRegistry(),
     ...(options.credentials ? { credentials: options.credentials } : {}),

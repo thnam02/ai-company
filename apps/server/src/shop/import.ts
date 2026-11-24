@@ -5,7 +5,11 @@ import { csvRecords } from './csv.ts';
 // listed below are kept: any other column (buyer name, phone, address) is
 // dropped and named in the result. Free text from customers has phone
 // numbers, e-mail addresses and "địa chỉ: …" lines replaced before it is
-// stored, so customer data never reaches a prompt, an event or a report.
+// stored. A name typed inside a message is not detected, and order and
+// conversation ids are kept: they must be the platform's ids, never a buyer's
+// name or phone, since agents see them and tool results are logged.
+// SKUs and ids are short codes (they reach prompts and goal tags), and SKUs
+// are stored in upper case so every lookup matches.
 
 export interface ImportRows {
   products: Product;
@@ -26,6 +30,8 @@ export type ParsedImport<K extends ImportKind> =
 /** Reads one row; problems go to `bad`. */
 type RowReader<T> = (f: Fields) => T;
 
+const ID = /^[A-Za-z0-9][A-Za-z0-9._\-/]{0,59}$/;
+
 class Fields {
   readonly problems: string[] = [];
   private readonly rec: Record<string, string>;
@@ -39,6 +45,15 @@ class Fields {
     const v = this.has(name);
     if (required && !v) this.problems.push(`${name} is required`);
     return v;
+  }
+  /** An id or SKU: a short code, never free text (it reaches prompts and goal tags). */
+  id(name: string, required = false): string {
+    const v = this.text(name, required);
+    if (v && !ID.test(v)) this.problems.push(`${name} "${v.slice(0, 40)}" must be a code of letters, digits and . _ - / (at most 60 characters)`);
+    return v;
+  }
+  sku(name: string, required = false): string {
+    return this.id(name, required).toUpperCase();
   }
   list(name: string): string[] {
     return this.has(name).split(/[;|]/).map((s) => s.trim()).filter(Boolean);
@@ -97,11 +112,11 @@ const READERS: { [K in ImportKind]: { columns: string[]; read: RowReader<ImportR
   products: {
     columns: ['sku', 'name', 'kind', 'specs', 'compatible', 'compatible_brands', 'warranty_months', 'in_box', 'cost', 'price', 'other_costs', 'band_min', 'band_max'],
     read: (f) => ({
-      sku: f.text('sku', true),
+      sku: f.sku('sku', true),
       name: f.text('name', true),
       kind: f.text('kind'),
       specs: f.text('specs'),
-      compatible: f.list('compatible'),
+      compatible: f.list('compatible').map((x) => x.toUpperCase()),
       compatibleBrands: f.list('compatible_brands'),
       warrantyMonths: f.int('warranty_months'),
       inBox: f.text('in_box'),
@@ -121,7 +136,7 @@ const READERS: { [K in ImportKind]: { columns: string[]; read: RowReader<ImportR
     read: (f) => ({
       date: f.date('date'),
       channel: f.channel('channel'),
-      sku: f.text('sku', true),
+      sku: f.sku('sku', true),
       impressions: f.int('impressions'),
       clicks: f.int('clicks'),
       orders: f.int('orders'),
@@ -136,13 +151,13 @@ const READERS: { [K in ImportKind]: { columns: string[]; read: RowReader<ImportR
   },
   stock: {
     columns: ['date', 'sku', 'stock'],
-    read: (f) => ({ date: f.date('date'), sku: f.text('sku', true), stock: f.int('stock', true) }),
+    read: (f) => ({ date: f.date('date'), sku: f.sku('sku', true), stock: f.int('stock', true) }),
   },
   competitors: {
     columns: ['date', 'sku', 'competitor', 'title', 'price', 'rating', 'sold'],
     read: (f) => {
       const sold = f.text('sold') ? f.int('sold') : null;
-      return { date: f.date('date'), sku: f.text('sku', true), competitor: f.text('competitor', true), title: f.text('title'), price: f.int('price', true), rating: f.decimal('rating'), sold };
+      return { date: f.date('date'), sku: f.sku('sku', true), competitor: f.text('competitor', true).replace(/\s+/g, ' '), title: f.text('title').replace(/\s+/g, ' '), price: f.int('price', true), rating: f.decimal('rating'), sold };
     },
   },
   reviews: {
@@ -150,7 +165,7 @@ const READERS: { [K in ImportKind]: { columns: string[]; read: RowReader<ImportR
     read: (f) => {
       const rating = f.int('rating', true);
       if (rating < 1 || rating > 5) f.problems.push(`rating ${rating} is not 1 to 5`);
-      return { id: f.text('id', true), date: f.date('date'), channel: f.channel('channel'), orderId: f.text('order_id'), sku: f.text('sku'), rating, text: scrubText(f.text('text')) };
+      return { id: f.id('id', true), date: f.date('date'), channel: f.channel('channel'), orderId: f.id('order_id'), sku: f.sku('sku'), rating, text: scrubText(f.text('text')) };
     },
   },
   chats: {
@@ -159,12 +174,12 @@ const READERS: { [K in ImportKind]: { columns: string[]; read: RowReader<ImportR
       const from = f.text('from').toLowerCase();
       if (from !== 'customer' && from !== 'shop') f.problems.push(`from "${from}" is not customer or shop`);
       return {
-        conversationId: f.text('conversation_id', true),
+        conversationId: f.id('conversation_id', true),
         time: f.time('time'),
         channel: f.channel('channel'),
         from: from === 'shop' ? 'shop' : 'customer',
-        sku: f.text('sku'),
-        orderId: f.text('order_id'),
+        sku: f.sku('sku'),
+        orderId: f.id('order_id'),
         text: scrubText(f.text('text', true)),
       };
     },

@@ -59,6 +59,15 @@ describe('shop rules as code (S1)', () => {
     assert.equal(unknown['shop.sku'].detail, 'SKU "NOPE" is not in the KB; use a SKU from shop_kb');
   });
 
+  test('specs read Vietnamese thousands separators', () => {
+    const d = shopData();
+    d.productList[0] = { ...d.productList[0], specs: '1500W; 11000 vòng/phút; 2.0Ah' };
+    const ok = byName(shopChecks({ tool: 'shop.propose_listing', input: { sku: 'DCJZ2040', channel: 'shopee', description: 'Công suất 1.500W, 11.000 vòng/phút, pin 2.0Ah', reason: 'r' } }, d));
+    assert.equal(ok['shop.specs'].ok, true, ok['shop.specs'].detail);
+    const bad = byName(shopChecks({ tool: 'shop.propose_listing', input: { sku: 'DCJZ2040', channel: 'shopee', description: 'Công suất 1.800W', reason: 'r' } }, d));
+    assert.match(bad['shop.specs'].detail, /states 1800w/);
+  });
+
   test('replies must answer real conversations and reviews', () => {
     const r = byName(shopChecks({ tool: 'shop.propose_review_reply', input: { replies: [{ review_id: 'R404', text: 'Cảm ơn anh/chị' }] } }, shopData()));
     assert.equal(r['shop.references'].detail, 'review "R404" is not in the reviews');

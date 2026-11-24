@@ -109,8 +109,15 @@ async function oneGoal(run: number, g: Golden): Promise<Outcome> {
   for (const a of team.agents) a.model = `ollama:${MODEL}`;
   writeFileSync(join(dir, 'shop-team.json'), JSON.stringify(team));
 
-  const config = configFromEnv({ ...process.env, CEO_TOKEN: TOKEN, AGENTS: 'on', DATA_DIR: dataDir, WORKSPACE_DIR: join(dir, 'workspace'), COMPANY_CONFIG: join(dir, 'shop-team.json'), PORT: '0', DATABASE_URL: '' });
-  const running = await boot(config, { onFatal: (e) => console.error(`FATAL ${e.message}`) });
+  // Always local, whatever HOST the shell has.
+  const config = configFromEnv({ ...process.env, CEO_TOKEN: TOKEN, AGENTS: 'on', DATA_DIR: dataDir, WORKSPACE_DIR: join(dir, 'workspace'), COMPANY_CONFIG: join(dir, 'shop-team.json'), HOST: '127.0.0.1', PORT: '0', DATABASE_URL: '' });
+  let running: Awaited<ReturnType<typeof boot>>;
+  try {
+    running = await boot(config, { onFatal: (e) => console.error(`FATAL ${e.message}`) });
+  } catch (err) {
+    rmSync(dir, { recursive: true, force: true });
+    throw err;
+  }
   const api = async (method: string, path: string, body?: unknown) => {
     const res = await fetch(`${running.url}${path}`, { method, headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) });
     return res.json() as Promise<any>;

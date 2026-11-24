@@ -10,9 +10,9 @@ The core rule: **LLMs propose, deterministic code decides.** Agents can't change
 | --- | --- | --- |
 | Control plane: workflow engine, policy, limits, event log | `packages/core` | ✅ Done, 91 tests |
 | 3D office UI | `apps/office` | ✅ Live office served by the server: approvals inbox, kill switch, agent inspector with activity, tokens and cost (M6), 11 tests |
-| Server, SQLite or Postgres, WebSocket | `apps/server` | ✅ Done, 143 tests (128 without Postgres) |
+| Server, SQLite or Postgres, WebSocket | `apps/server` | ✅ Done, 145 tests (130 without Postgres) |
 | Agent runtime: orchestrator, workers, reviewer on Ollama or Claude models | `packages/agents` | ✅ Done, 29 tests plus end-to-end server tests with scripted models (M3a); the test team passes live on `qwen3:8b` (M3b) |
-| Tool gateway: runs every tool after the engine allows it, records results, holds credentials, timeouts, retries, rate limits | `packages/gateway` | ✅ Done, 56 tests (M4, M5, shop tools) |
+| Tool gateway: runs every tool after the engine allows it, records results, holds credentials, timeouts, retries, rate limits | `packages/gateway` | ✅ Done, 57 tests (M4, M5, shop tools) |
 | Shop team (S1): DongCheng store on Shopee and TikTok Shop, read and propose only: CSV imports, numbers by code, shop checks, schedules and monitors | `packages/gateway/src/shop`, `apps/server/src/shop` | 🚧 Built; Vietnamese eval on `qwen3:8b` ([ADR 0006](docs/decisions/0006-shop-team.md)) |
 | Reviewer rubric and automated checks (content, email) before review | `packages/gateway`, `packages/agents` | ✅ Done (M5); code checks come with M7 |
 

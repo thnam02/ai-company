@@ -109,10 +109,11 @@ function readTools(data: ShopData): ToolExecutor[] {
       run: async (input) => {
         const o = obj(input);
         const last = data.lastMetricsDate() ?? new Date().toISOString().slice(0, 10);
-        const maxRating = o.max_rating === undefined ? undefined : Number(o.max_rating);
-        const rows = data.reviews({ from: daysBefore(last, days(o, 7)), ...(maxRating ? { maxRating } : {}), ...(optString(o, 'sku') ? { sku: optString(o, 'sku')! } : {}) });
+        const maxRating = o.max_rating === undefined ? undefined : o.max_rating;
+        if (maxRating !== undefined && !(Number.isInteger(maxRating) && (maxRating as number) >= 1 && (maxRating as number) <= 5)) throw new ToolInputError('"max_rating" must be a whole number from 1 to 5');
+        const rows = data.reviews({ from: daysBefore(last, days(o, 7)), ...(maxRating !== undefined ? { maxRating: maxRating as number } : {}), ...(optString(o, 'sku') ? { sku: optString(o, 'sku')! } : {}) });
         if (!rows.length) return 'Không có đánh giá nào khớp.';
-        return rows.slice(-MAX_ROWS).map((r) => `- review_id ${r.id} · ${r.date} · ${r.channel} · ${r.sku} · ${r.rating}★ · "${r.text}"`).join('\n');
+        return rows.slice(-MAX_ROWS).map((r) => `- review_id ${r.id} · ${r.date} · ${r.channel} · ${r.sku} · ${r.rating}★ · "${oneLine(r.text)}"`).join('\n');
       },
     },
     {
@@ -130,7 +131,7 @@ function readTools(data: ShopData): ToolExecutor[] {
         return waiting
           .map((list) => {
             const head = list[0];
-            return [`## conversation_id ${head.conversationId} · ${head.channel}${head.sku ? ` · SKU ${head.sku}` : ''}`, ...list.slice(-8).map((m) => `- ${m.time} ${m.from === 'customer' ? 'Khách' : 'Shop'}: ${m.text}`)].join('\n');
+            return [`## conversation_id ${head.conversationId} · ${head.channel}${head.sku ? ` · SKU ${head.sku}` : ''}`, ...list.slice(-8).map((m) => `- ${m.time} ${m.from === 'customer' ? 'Khách' : 'Shop'}: ${oneLine(m.text)}`)].join('\n');
           })
           .join('\n\n');
       },
@@ -210,15 +211,26 @@ function proposalTools(data: ShopData, ws: Workspace): ToolExecutor[] {
       const parsed = parseProposal(name, input);
       if (!parsed.ok) throw new ToolInputError(parsed.problems.join('; '));
       const p = parsed.value;
-      // What the CEO approved, with the numbers it was judged against.
-      const context = 'sku' in p && p.tool === 'shop.propose_price' && data.product(p.sku) ? { floorPrice: unitEconomics(data.product(p.sku)!, p.channel, data.settings).floorPrice, currentPrice: data.product(p.sku)!.price } : {};
+      // What the CEO approved, with the shop's numbers at approval time. The
+      // data may have been re-imported since the checks ran, so a price under
+      // today's floor is flagged in the file and in the result.
+      const product = p.tool === 'shop.propose_price' ? data.product(p.sku) : undefined;
+      const floorPrice = product && p.tool === 'shop.propose_price' ? unitEconomics(product, p.channel, data.settings).floorPrice : null;
+      const belowFloorNow = floorPrice !== null && p.tool === 'shop.propose_price' && p.price < floorPrice;
+      const context = product ? { floorPrice, currentPrice: product.price, ...(belowFloorNow ? { warning: `below today's floor price ${fmt(floorPrice!)}: the shop data changed after the checks` } : {}) } : {};
       const kind = name.slice('shop.'.length);
       const r = writeOnce(ws, `outbox/shop/${kind}`, idempotencyKey, '.json', `${JSON.stringify({ tool: name, idempotencyKey, proposal: input, ...context }, null, 2)}\n`);
+      const warn = belowFloorNow ? ` WARNING: the price is below today's floor price ${fmt(floorPrice!)} (the shop data changed after the checks); do not apply it without checking` : '';
       return r.existed
-        ? `already filed as ${r.path}; not filed again`
-        : `approved and filed as ${r.path} for the CEO to apply in Seller Center (nothing is sent to the shop in this version)`;
+        ? `already filed as ${r.path}; not filed again${warn}`
+        : `approved and filed as ${r.path} for the CEO to apply in Seller Center (nothing is sent to the shop in this version)${warn}`;
     },
   }));
+}
+
+/** Customer text on one line: a message cannot fake more rows or headings in the tool's output. */
+function oneLine(text: string): string {
+  return text.replace(/\s*\n\s*/g, ' / ');
 }
 
 function productDetail(p: Product, data: ShopData): string {

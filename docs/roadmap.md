@@ -175,11 +175,11 @@ The two failed M5 live runs were planning and protocol failures, not truncation:
 
 A team that helps run a DongCheng power-tool store on Shopee and TikTok Shop. Nothing is written to the store: every change is a proposal in the CEO's inbox.
 
-- [x] Shop data in `DATA_DIR/shop.db`: CSV importers for the KB (products, specs, compatibility, warranty, cost, floor price), daily metrics, competitors, reviews and chats; names, phones and addresses dropped at import
+- [x] Shop data in `DATA_DIR/shop.db`: CSV importers for the KB (products, specs, compatibility, warranty, cost, floor price), daily metrics, competitors, reviews and chats; name columns dropped, phones, e-mails and addresses removed from customer text at import
 - [x] Computed numbers in code, with tests: real profit, real ROAS, break-even ROAS, target ROAS, floor price (the supplied formulas)
 - [x] Tier-0 read tools: KB lookup, metrics, break-even, competitors, reviews, chat inbox
 - [x] Tier-3 proposal tools (listing, price, content, reply, review reply) whose approved result is written to `outbox/shop/`
-- [x] Shop checks before review: other brands, specs against the KB, promises, contact details, title length, floor price and band
+- [x] Shop checks before review: other brands, specs against the KB, promises, contact details, title length, floor price (the band and the daily step are shown to the CEO, not enforced)
 - [x] Schedules and monitors in the CEO's config: the 8:00 report, the Monday review, threshold rules that open a goal (one per SKU and rule)
 - [x] `shop-team.json`: coordinator, analyst, growth, content, support and a reviewer, with Vietnamese role notes from the supplied prompts
 - [ ] Vietnamese golden tasks and an eval on `qwen3:8b`

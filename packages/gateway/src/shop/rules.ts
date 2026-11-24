@@ -204,10 +204,15 @@ function brandProblems(where: string, text: string, product: Product | undefined
 }
 
 // A number and a unit, e.g. "20V", "45 Nm", "13mm", "2.0Ah", "6 tháng".
-const SPEC = /(\d+(?:[.,]\d+)?)\s?(mah|ah|nm|mm|cm|rpm|vòng\/phút|kg|w|v|tháng)(?![\p{L}])/giu;
+// Groups of exactly three digits are thousands ("1.500W", "11.000 vòng/phút"); anything else after a dot or comma is a decimal ("2.0Ah").
+const SPEC = /(\d{1,3}(?:[.,]\d{3})+(?![.,]?\d)|\d+(?:[.,]\d+)?)\s?(mah|ah|nm|mm|cm|rpm|vòng\/phút|kg|w|v|tháng)(?![\p{L}])/giu;
+
+function specNumber(s: string): number {
+  return /^\d{1,3}([.,]\d{3})+$/.test(s) ? Number(s.replace(/[.,]/g, '')) : Number(s.replace(',', '.'));
+}
 
 function specTokens(text: string): string[] {
-  return [...text.matchAll(SPEC)].map((m) => `${Number(m[1].replace(',', '.'))}${m[2].toLowerCase()}`);
+  return [...text.matchAll(SPEC)].map((m) => `${specNumber(m[1])}${m[2].toLowerCase()}`);
 }
 
 /** Every number with a unit must be in the KB row of the product (any product when the reply is not about one). */
