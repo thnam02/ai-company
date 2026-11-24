@@ -12,12 +12,21 @@
  * EVAL_ONLY=<id,id> to run some goals, EVAL_REPORT (default
  * docs/runs/<date>-eval-shop-<model>.md), EVAL_LOGS (default
  * data/eval/shop-<stamp>): each goal's event log, workspace and events.json.
+ *
+ * EVAL_RELAY=<agent id,...> (an experiment, never for production): those
+ * agents' model turns are relayed through files instead of a model. Each
+ * request is written to data/eval/relay/<n>-<agent>.request.md, and the run
+ * waits for <n>-<agent>.response.txt (the answer text; a structured-output
+ * turn answers with the JSON alone). A person or another assistant answers.
+ * The answers still go through the engine like any model's.
  */
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import Database from 'better-sqlite3';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { existsSync } from 'node:fs';
+import { OllamaProvider, type AgentModel, type AgentView, type ChatRequest, type ChatResult, type ModelProvider } from '@ai-company/agents';
 import { boot, configFromEnv } from '../src/boot.ts';
 import { IMPORT_KINDS, parseImport } from '../src/shop/import.ts';
 import { ShopStore } from '../src/shop/store.ts';
@@ -29,6 +38,38 @@ const MODEL = process.env.LIVE_MODEL || 'qwen3:8b';
 const RUNS = Number(process.argv[2] ?? process.env.EVAL_RUNS ?? 1);
 const GOAL_MS = Number(process.env.EVAL_RUN_MINUTES ?? 20) * 60_000;
 const TOKEN = 'eval-shop-token-0123456789';
+const RELAY = (process.env.EVAL_RELAY ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+const RELAY_DIR = join(ROOT, 'data', 'eval', 'relay');
+let relayCount = 0;
+
+/** A model turn answered through files (EVAL_RELAY). */
+class RelayProvider implements ModelProvider {
+  readonly id = 'relay';
+  private readonly agentId: string;
+  constructor(agentId: string) {
+    this.agentId = agentId;
+  }
+  async chat(request: ChatRequest, signal?: AbortSignal): Promise<ChatResult> {
+    mkdirSync(RELAY_DIR, { recursive: true });
+    const base = join(RELAY_DIR, `${String(++relayCount).padStart(3, '0')}-${this.agentId}`);
+    const prompt = [
+      ...request.messages.map((m) => `## ${m.role}${m.role === 'tool' ? ` (${m.name})` : ''}\n\n${m.content}${m.role === 'assistant' && m.toolCalls?.length ? `\n\ntool calls: ${JSON.stringify(m.toolCalls)}` : ''}`),
+      ...(request.tools?.length ? [`## tools\n\n${JSON.stringify(request.tools, null, 1)}`] : []),
+      ...(request.format ? [`## answer format (JSON schema; answer with the JSON only)\n\n${JSON.stringify(request.format, null, 1)}`] : []),
+    ].join('\n\n');
+    writeFileSync(`${base}.request.md`, prompt);
+    console.error(`[eval-shop] relay: waiting for ${base}.response.txt`);
+    while (!existsSync(`${base}.response.txt`)) {
+      if (signal?.aborted) throw new Error('relay aborted');
+      await new Promise((r) => setTimeout(r, 2_000));
+    }
+    await new Promise((r) => setTimeout(r, 300)); // let the writer finish
+    const text = readFileSync(`${base}.response.txt`, 'utf8').trim();
+    const chars = prompt.length;
+    return { text, toolCalls: [], usage: { inputTokens: Math.round(chars / 3.5), outputTokens: Math.round(text.length / 3.5), estimated: true } };
+  }
+}
+
 const LOG_DIR = process.env.EVAL_LOGS || join(ROOT, 'data', 'eval', `shop-${new Date().toISOString().replace(/[:.]/g, '-')}`);
 
 interface Golden {
@@ -124,7 +165,10 @@ async function oneGoal(run: number, g: Golden): Promise<Outcome> {
   const config = configFromEnv({ ...process.env, CEO_TOKEN: TOKEN, AGENTS: 'on', DATA_DIR: dataDir, WORKSPACE_DIR: join(dir, 'workspace'), COMPANY_CONFIG: join(dir, 'shop-team.json'), HOST: '127.0.0.1', PORT: '0', DATABASE_URL: '' });
   let running: Awaited<ReturnType<typeof boot>>;
   try {
-    running = await boot(config, { onFatal: (e) => console.error(`FATAL ${e.message}`) });
+    const ollama = new OllamaProvider({ baseUrl: config.agents.ollamaUrl });
+    const options = Object.fromEntries((team.agents as { id: string; options?: Record<string, unknown> }[]).map((a) => [a.id, a.options ?? {}]));
+    const modelFor = (agent: AgentView): AgentModel => (RELAY.includes(agent.id) ? { provider: new RelayProvider(agent.id), model: 'relay' } : { provider: ollama, model: MODEL, options: options[agent.id] });
+    running = await boot(config, { onFatal: (e) => console.error(`FATAL ${e.message}`), ...(RELAY.length ? { modelFor } : {}) });
   } catch (err) {
     rmSync(dir, { recursive: true, force: true });
     throw err;
@@ -185,6 +229,8 @@ async function oneGoal(run: number, g: Golden): Promise<Outcome> {
   mkdirSync(kept, { recursive: true });
   writeFileSync(join(kept, 'events.json'), JSON.stringify(events(join(dataDir, 'company.db')), null, 1));
   cpSync(join(dir, 'workspace'), join(kept, 'workspace'), { recursive: true });
+  // The agents' conversations (their checkpoints), to see what a model actually answered.
+  if (existsSync(join(dataDir, 'agents.db'))) cpSync(join(dataDir, 'agents.db'), join(kept, 'agents.db'));
   rmSync(dir, { recursive: true, force: true });
   return out;
 }
@@ -193,7 +239,7 @@ function report(outcomes: Outcome[], goals: Golden[]): string {
   const date = new Date().toISOString().slice(0, 10);
   const pass = outcomes.filter((o) => o.passed).length;
   const lines = [
-    `# Shop-team eval, ${date}: ${MODEL}`,
+    `# Shop-team eval, ${date}: ${MODEL}${RELAY.length ? `, with ${RELAY.join(', ')} relayed (answered through files, not by ${MODEL})` : ''}`,
     '',
     `${pass} of ${outcomes.length} golden goals passed (${RUNS} run(s) of ${goals.length} goals) on the sample shop data. A proposal passes when it waits for the CEO with its checks and review passed; nothing was approved. Generated by \`apps/server/scripts/eval-shop.ts\`.`,
     '',

@@ -163,7 +163,7 @@ Defaults are in `DEFAULT_LIMITS` (`packages/core/src/engine.ts`) and are proposa
 | Time limit | Per task | 30 minutes in `working` | Escalated |
 | Review attempts | Per task | 3 | Escalated |
 | Re-plans | Per goal | 3 rejected plans after the first | Goal escalated |
-| Loop detection | Per task | Same tool + input 3 times in a row | Call denied, task escalated |
+| Loop detection | Per task | Same tool + input 3 times in a row (input compared with object keys sorted, so reordered keys still count) | Call denied, task escalated |
 | Stuck detection | Per task | 5 minutes without activity (not counted while the company or the owner is paused; resuming restarts the clock) | Escalated by `checkStuck()` |
 | Goal budget | Per goal | Set at goal creation; orchestrator and reviewer turns are charged to it with `recordGoalStep` | Warning at 80%, open tasks (and a goal still being planned) escalated at 100% |
 | Circuit breaker | Per agent | 3 escalations in a row | Agent benched until the CEO un-benches it |

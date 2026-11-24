@@ -527,7 +527,8 @@ export class WorkflowEngine {
       }
     }
 
-    const signature = `${call.tool}:${JSON.stringify(call.input ?? null)}`;
+    // Object keys sorted: a model that reorders the keys is still repeating itself.
+    const signature = `${call.tool}:${canonicalJson(call.input ?? null)}`;
     const recent = this.recentCalls.get(taskId) ?? [];
     const need = this.limits.repeatedCallLimit - 1;
     if (need > 0 && recent.length >= need && recent.slice(-need).every((s) => s === signature)) {
@@ -1163,4 +1164,11 @@ function checkSplit(tokens: number, split: TokenSplit | undefined): string | nul
   if (!split || typeof split !== 'object' || !count(split.input) || !count(split.output)) return 'split must be non-negative counts';
   if (split.input + split.output !== tokens) return `split (${split.input} + ${split.output}) must add up to tokens (${tokens})`;
   return null;
+}
+
+/** JSON with object keys sorted at every level; arrays keep their order. */
+function canonicalJson(value: unknown): string {
+  return JSON.stringify(value, (_key, v) =>
+    v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, (v as Record<string, unknown>)[k]])) : v,
+  );
 }

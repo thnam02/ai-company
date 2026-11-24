@@ -199,6 +199,20 @@ describe('limits and safety controls', () => {
     assert.equal(engine.getTask(t.id)!.state, 'escalated');
   });
 
+  test('the same input with its keys in another order is the same call (models reorder JSON keys)', () => {
+    const { engine } = makeCompany();
+    const { task: t } = startedTask(engine);
+    must(engine.requestToolCall(t.id, 'kai', { tool: 'repo.read', input: { path: 'a.ts', opts: { a: 1, b: [2, { x: 1, y: 2 }] } }, idempotencyKey: '1' }));
+    must(engine.requestToolCall(t.id, 'kai', { tool: 'repo.read', input: { opts: { b: [2, { y: 2, x: 1 }], a: 1 }, path: 'a.ts' }, idempotencyKey: '2' }));
+    assert.equal(engine.requestToolCall(t.id, 'kai', { tool: 'repo.read', input: { opts: { a: 1, b: [2, { x: 1, y: 2 }] }, path: 'a.ts' }, idempotencyKey: '3' }).ok, false);
+    assert.equal(engine.getTask(t.id)!.state, 'escalated');
+    // Array order still matters: a different list is a different call.
+    const { task: u } = startedTask(engine);
+    must(engine.requestToolCall(u.id, 'kai', { tool: 'repo.read', input: { paths: ['a', 'b'] }, idempotencyKey: '4' }));
+    must(engine.requestToolCall(u.id, 'kai', { tool: 'repo.read', input: { paths: ['b', 'a'] }, idempotencyKey: '5' }));
+    assert.equal(engine.requestToolCall(u.id, 'kai', { tool: 'repo.read', input: { paths: ['a', 'b'] }, idempotencyKey: '6' }).ok, true);
+  });
+
   test('kill switch blocks starts and tool calls until resumed', () => {
     const { engine } = makeCompany();
     const { task: t } = startedTask(engine);
