@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { parsePricing, type Pricing } from './usage.ts';
+import { parseShopConfig, type ShopConfig } from './shop/config.ts';
 import {
   DEFAULT_LIMITS,
   PolicyEngine,
@@ -14,7 +15,7 @@ import {
   type WorkflowEngine,
 } from '@ai-company/core';
 import { parseModelRef, type ModelOptions } from '@ai-company/agents';
-import { DEFAULT_CHECK_SETTINGS, DEFAULT_TOOL_SETTINGS, worstCaseCallMs, type CheckSettings, type ToolRegistry, type ToolSettings } from '@ai-company/gateway';
+import { DEFAULT_CHECK_SETTINGS, DEFAULT_TOOL_SETTINGS, isProposalTool, worstCaseCallMs, type CheckSettings, type ToolRegistry, type ToolSettings } from '@ai-company/gateway';
 
 /**
  * Company configuration: tools with risk tiers, the tier-2 auto-approve list,
@@ -37,6 +38,8 @@ export interface CompanyConfig {
   checks: CheckSettings;
   /** USD per million prompt/output tokens, by "<provider>:<model>" or "<provider>". Shown as cost in the office (M6). */
   pricing: Pricing;
+  /** The shop team's settings, schedules and monitors (ADR 0006); null for a company without a shop. */
+  shop: ShopConfig | null;
 }
 
 const wholeNumber = (v: unknown, min: number, max: number) => Number.isInteger(v) && (v as number) >= min && (v as number) <= max;
@@ -202,7 +205,15 @@ export function parseCompanyConfig(raw: unknown): CompanyConfig {
     }
   }
 
-  const config: CompanyConfig = { tools, autoApproveTier2: [...autoApproveTier2], limits, agents, modelOptions, roleNotes, toolSettings, checks: parseChecks(c.checks), pricing: parsePricing(c.pricing) };
+  // Shop tools need the shop's data, and a shop proposal acts only after the CEO approves it (ADR 0006).
+  const shop = parseShopConfig(c.shop);
+  for (const t of tools) {
+    if (!t.name.startsWith('shop.')) continue;
+    if (!shop) throw new Error(`tool "${t.name}" needs a "shop" section in the company config`);
+    if (isProposalTool(t.name) && t.tier !== 3) throw new Error(`tool "${t.name}" is a shop proposal: its tier must be 3 (the CEO approves it)`);
+  }
+
+  const config: CompanyConfig = { tools, autoApproveTier2: [...autoApproveTier2], limits, agents, modelOptions, roleNotes, toolSettings, checks: parseChecks(c.checks), pricing: parsePricing(c.pricing), shop };
   buildPolicy(config); // throws on duplicate tools or a bad auto-approve entry
   return config;
 }

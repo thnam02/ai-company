@@ -3,7 +3,7 @@ import { loadOfficeFiles } from './office-files.ts';
 import { fileURLToPath } from 'node:url';
 import { WorkflowEngine } from '@ai-company/core';
 import { AgentRuntime, ClaudeProvider, OllamaProvider, parseModelRef, type AgentModel, type AgentView, type ModelProvider } from '@ai-company/agents';
-import { Secret, ToolRegistry, Workspace, loadCredentials, workspaceTools } from '@ai-company/gateway';
+import { Secret, ToolRegistry, Workspace, loadCredentials, shopTools, workspaceTools } from '@ai-company/gateway';
 import { createCompanyServer, type CompanyServer } from './app.ts';
 import { bootstrapAgents, buildPolicy, checkExecutors, loadCompanyConfig } from './company.ts';
 import type { DurableEventStore } from './durable-store.ts';
@@ -11,6 +11,8 @@ import { PostgresEventStore } from './pg-event-store.ts';
 import { SqliteCheckpointStore } from './sqlite-checkpoint-store.ts';
 import { SqliteEventStore } from './sqlite-event-store.ts';
 import { startStuckTimer } from './stuck-timer.ts';
+import { startShopTimer, type ShopTimer } from './shop/scheduler.ts';
+import { ShopStore } from './shop/store.ts';
 
 /** Where the event log lives: a local SQLite file by default, Postgres when DATABASE_URL is set. */
 export type StoreConfig = { kind: 'sqlite'; path: string } | { kind: 'postgres'; databaseUrl: string; schema: string };
@@ -143,6 +145,8 @@ export async function boot(config: BootConfig, hooks: BootHooks = {}): Promise<R
   let stopTimer: (() => void) | undefined;
   let checkpoints: SqliteCheckpointStore | undefined;
   let runtime: AgentRuntime | undefined;
+  let shop: ShopStore | undefined;
+  let shopTimer: ShopTimer | undefined;
   try {
     // strictReview: no review before the automated checks pass, and every review judges each criterion (M5).
     const engine = new WorkflowEngine({ policy: buildPolicy(company), store, limits: company.limits, strictReview: true });
@@ -150,7 +154,12 @@ export async function boot(config: BootConfig, hooks: BootHooks = {}): Promise<R
 
     // The gateway runs every tool; it is needed even with agents off (a CEO approval releases a final action).
     const workspace = new Workspace(config.agents.workspaceDir);
-    const tools = new ToolRegistry(workspaceTools(workspace));
+    // The shop's data (ADR 0006) lives in DATA_DIR, outside the workspace: agents read it only through shop tools.
+    if (company.shop) {
+      shop = ShopStore.open(join(config.dataDir, 'shop.db'), company.shop.settings);
+      log(`shop data: ${join(config.dataDir, 'shop.db')} (${shop.products().length} products)`);
+    }
+    const tools = new ToolRegistry([...workspaceTools(workspace), ...(shop ? shopTools(shop, workspace) : [])]);
     checkExecutors(company, tools);
     const credentials = loadCredentials(join(config.dataDir, 'credentials.json'));
     if (credentials.names().length) log(`tool credentials: ${credentials.names().join(', ')}`);
@@ -164,6 +173,7 @@ export async function boot(config: BootConfig, hooks: BootHooks = {}): Promise<R
       toolSettings: company.toolSettings,
       workspace,
       checks: company.checks,
+      ...(shop ? { shop } : {}),
       pricing: company.pricing,
       office: loadOfficeFiles(),
       log,
@@ -186,6 +196,13 @@ export async function boot(config: BootConfig, hooks: BootHooks = {}): Promise<R
 
     const checking = server;
     stopTimer = startStuckTimer({ run, engine, log, alsoEachTick: () => checking.runPendingChecks() });
+    if (shop && company.shop) {
+      shopTimer = startShopTimer({ run, engine, data: shop, config: company.shop, log: (m) => console.error(`[shop] ${m}`) });
+      const schedules = company.shop.schedules.map((s) => `${s.id} at ${s.at}`).join(', ') || 'none';
+      log(`shop schedules (${company.shop.timezone}): ${schedules}; monitors ${company.shop.monitors.enabled ? 'on' : 'off'}`);
+      // A first pass now: a schedule whose time passed while the server was down opens at boot.
+      await shopTimer.tick();
+    }
     await new Promise<void>((resolve, reject) => {
       http.once('error', reject);
       http.listen(config.port, config.host, () => resolve());
@@ -224,14 +241,18 @@ export async function boot(config: BootConfig, hooks: BootHooks = {}): Promise<R
     const stopTicks = stopTimer;
     const agents = runtime;
     const memory = checkpoints;
+    const shopData = shop;
+    const shopTicks = shopTimer;
     return {
       server: running,
       url: `http://${config.host}:${port}`,
       async stop() {
         await agents?.stop();
         stopTicks();
+        shopTicks?.stop();
         await running.close();
         memory?.close();
+        shopData?.close();
         await store.close({ flush: !running.failed });
       },
     };
@@ -239,8 +260,10 @@ export async function boot(config: BootConfig, hooks: BootHooks = {}): Promise<R
     // Release the log (and its lock) so a retry in this process can open it.
     await runtime?.stop().catch(() => {});
     stopTimer?.();
+    shopTimer?.stop();
     await server?.close().catch(() => {});
     checkpoints?.close();
+    shop?.close();
     await store.close({ flush: false }).catch(() => {});
     throw err;
   }

@@ -143,3 +143,40 @@ describe('company config', () => {
     assert.deepEqual(configFromEnv({ CEO_TOKEN, DATABASE_URL: 'postgres://x' }).store, { kind: 'postgres', databaseUrl: 'postgres://x', schema: 'public' });
   });
 });
+
+describe('company config: the shop section (ADR 0006)', () => {
+  const shopTools = [
+    { name: 'shop.kb', tier: 0 },
+    { name: 'shop.propose_price', tier: 3 },
+  ];
+  test('defaults apply; settings, schedules and monitors are checked', () => {
+    assert.equal(parseCompanyConfig(base()).shop, null, 'no shop section: no shop');
+    const shop = parseCompanyConfig({ ...base(), tools: [...base().tools, ...shopTools], shop: { settings: { fees: { tiktok: 0.3 } }, schedules: [{ id: 'daily-report', at: '08:00', days: ['mon', 'fri'], goal: 'Báo cáo', budgetTokens: 50_000 }], monitors: { ctrDrop: 0.4 } } }).shop!;
+    assert.deepEqual([shop.timezone, shop.settings.fees, shop.settings.minMargin], ['Asia/Ho_Chi_Minh', { shopee: 0.21, tiktok: 0.3 }, 0.05]);
+    assert.deepEqual(shop.schedules[0].days, [1, 5]);
+    assert.deepEqual([shop.monitors.ctrDrop, shop.monitors.stockDays, shop.monitors.enabled], [0.4, 7, true]);
+    assert.equal(parseCompanyConfig({ ...base(), shop: { monitors: false } }).shop!.monitors.enabled, false);
+    for (const [shop, error] of [
+      [[], /"shop" must be an object/],
+      [{ owner: 'x' }, /unknown shop field "owner"/],
+      [{ timezone: 'Mars/Base' }, /not a known time zone/],
+      [{ settings: { fees: { lazada: 0.1 } } }, /unknown shop\.settings\.fees field "lazada"/],
+      [{ settings: { fees: { shopee: 21 } } }, /fees\.shopee must be a share/],
+      [{ settings: { fees: { shopee: 0.6 }, minMargin: 0.4 } }, /a fee plus minMargin must stay under 1/],
+      [{ settings: { otherBrands: ['Makita', ''] } }, /otherBrands must be a list of words/],
+      [{ schedules: [{ id: 'Daily Report', at: '08:00', goal: 'x', budgetTokens: 5_000 }] }, /lowercase letters/],
+      [{ schedules: [{ id: 'a', at: '8:00', goal: 'x', budgetTokens: 5_000 }] }, /"at" must be "HH:MM"/],
+      [{ schedules: [{ id: 'a', at: '08:00', days: ['monday'], goal: 'x', budgetTokens: 5_000 }] }, /"days" must list days/],
+      [{ schedules: [{ id: 'a', at: '08:00', goal: 'x', budgetTokens: 5_000 }, { id: 'a', at: '09:00', goal: 'y', budgetTokens: 5_000 }] }, /duplicate shop schedule id "a"/],
+      [{ monitors: { ctrDrop: 3 } }, /shop\.monitors\.ctrDrop is out of range/],
+      [{ monitors: { alarms: 1 } }, /unknown shop\.monitors field "alarms"/],
+    ] as const) {
+      assert.throws(() => parseCompanyConfig({ ...base(), shop }), error as RegExp, JSON.stringify(shop));
+    }
+  });
+
+  test('shop tools need a shop section, and a shop proposal is always tier 3', () => {
+    assert.throws(() => parseCompanyConfig({ ...base(), tools: [...base().tools, ...shopTools] }), /tool "shop\.kb" needs a "shop" section/);
+    assert.throws(() => parseCompanyConfig({ ...base(), tools: [...base().tools, { name: 'shop.draft_reply', tier: 2 }], shop: {} }), /"shop\.draft_reply" is a shop proposal: its tier must be 3/);
+  });
+});
