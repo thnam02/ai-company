@@ -16,7 +16,8 @@
     "typecheck": "tsc -p tsconfig.json",
     "server": "node apps/server/src/main.ts",
     "eval": "node apps/server/scripts/eval-team.ts",
-    "shop:import": "node apps/server/scripts/shop-import.ts"
+    "shop:import": "node apps/server/scripts/shop-import.ts",
+    "eval:shop": "node apps/server/scripts/eval-shop.ts"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

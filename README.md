@@ -10,9 +10,10 @@ The core rule: **LLMs propose, deterministic code decides.** Agents can't change
 | --- | --- | --- |
 | Control plane: workflow engine, policy, limits, event log | `packages/core` | ✅ Done, 91 tests |
 | 3D office UI | `apps/office` | ✅ Live office served by the server: approvals inbox, kill switch, agent inspector with activity, tokens and cost (M6), 11 tests |
-| Server, SQLite or Postgres, WebSocket | `apps/server` | ✅ Done, 125 tests (110 without Postgres) |
+| Server, SQLite or Postgres, WebSocket | `apps/server` | ✅ Done, 143 tests (128 without Postgres) |
 | Agent runtime: orchestrator, workers, reviewer on Ollama or Claude models | `packages/agents` | ✅ Done, 29 tests plus end-to-end server tests with scripted models (M3a); the test team passes live on `qwen3:8b` (M3b) |
-| Tool gateway: runs every tool after the engine allows it, records results, holds credentials, timeouts, retries, rate limits | `packages/gateway` | ✅ Done, 46 tests (M4, M5) |
+| Tool gateway: runs every tool after the engine allows it, records results, holds credentials, timeouts, retries, rate limits | `packages/gateway` | ✅ Done, 56 tests (M4, M5, shop tools) |
+| Shop team (S1): DongCheng store on Shopee and TikTok Shop, read and propose only: CSV imports, numbers by code, shop checks, schedules and monitors | `packages/gateway/src/shop`, `apps/server/src/shop` | 🚧 Built; Vietnamese eval on `qwen3:8b` ([ADR 0006](docs/decisions/0006-shop-team.md)) |
 | Reviewer rubric and automated checks (content, email) before review | `packages/gateway`, `packages/agents` | ✅ Done (M5); code checks come with M7 |
 
 Full plan: [`docs/roadmap.md`](docs/roadmap.md) · Design: [`docs/architecture.md`](docs/architecture.md)
@@ -26,6 +27,14 @@ npm install
 npm test             # all tests; Postgres store tests are skipped unless DATABASE_URL is set
 npm run typecheck
 npm run eval -- 10   # run the live test-team goal 10 times on qwen3:8b (needs Ollama) and write a report to docs/runs/
+```
+
+The shop team (ADR 0006) runs from its own config, with data you import:
+
+```bash
+npm run shop:import -- apps/server/config/shop-sample   # sample data (not real specs or prices) into data/shop.db
+COMPANY_CONFIG=apps/server/config/shop-team.json CEO_TOKEN=<16+ chars> npm run server
+npm run eval:shop    # Vietnamese golden goals on the sample data (needs Ollama), report in docs/runs/
 ```
 
 To run the server (no database server needed; the event log is a SQLite file at `./data/company.db`):

@@ -25,11 +25,11 @@ Decisions for the first phase, made by the CEO on 2026-11-24:
 
 | In the supplied prompts | Here |
 |---|---|
-| `kb_lookup`, `metrics_query`, `breakeven_table`, `competitor_data` | Tier-0 gateway tools that read `DATA_DIR/shop.db`. Numbers such as real profit, ROAS and break-even are computed by code (`apps/server/src/shop/`), never by a model. |
+| `kb_lookup`, `metrics_query`, `breakeven_table`, `competitor_data` | Tier-0 gateway tools that read `DATA_DIR/shop.db`. Numbers such as real profit, ROAS and break-even are computed by code (`packages/gateway/src/shop/numbers.ts`), never by a model. |
 | `request_approval` | A task's `finalAction` (a tier-3 `shop.*` proposal tool), approved or rejected in the inbox (invariant 3). |
 | `create_task` between workers | Not allowed: only the orchestrator plans. Monitors (below) open goals, and the coordinator plans them. A worker that finds a problem for another worker says so in its submission summary. |
 | `log_action` | The event log already records every step, tool call, approval and result. |
-| Hourly anomaly scan (J0.2) | Deterministic monitor rules over the imported metrics, with thresholds in the CEO's config. A rule that fires opens a goal, unless an open goal with the same SKU and rule exists. |
+| Hourly anomaly scan (J0.2) | Deterministic monitor rules over the imported metrics, with thresholds in the CEO's config. A rule that fires opens a goal, unless an unfinished goal with the same rule and subject (SKU and channel, review, competitor) exists. |
 | Daily report at 8:00, weekly review on Monday | Schedules in the CEO's config that open a goal at a set time (Asia/Ho_Chi_Minh). |
 | Worker 1's sync and order scripts | Phase 1: CSV importers run by the CEO. Phase 2: read-only connectors that poll the shop APIs (the server is local, so it cannot receive webhooks). |
 | "Hard rules" 1–7 | Gate-3 checks in the gateway on every proposal (see below), plus the tool tiers. The prompts keep them as guidance. |
@@ -60,16 +60,23 @@ These run before the reviewer, on every submission with a shop proposal:
 - **Promises:** no discount, gift, refund or warranty beyond the KB policy.
 - **Contact:** no phone numbers, Zalo or links off the platform in customer replies.
 - **Titles:** at most 120 characters, no repeated word.
-- **Prices:** never below the floor price (`gia_san`) and within the week's band. An out-of-band price is still a proposal, but is marked so in the inbox.
+- **Prices:** never below the floor price (`gia_san`). A price outside the week's band, or more than ±5% from the current price, is still a proposal; the check's detail says so, and the CEO sees it in the inbox.
 - **AI labels:** content drafts state whether they need the platform's AI label.
 
 ### Customer data
 
-Chat and review imports drop names, phone numbers and addresses before anything is stored. An order id and a SKU are kept. So customer data never reaches a prompt, an event or a report.
+Chat and review imports keep only known columns (so a buyer-name column is dropped) and remove phone numbers, e-mail addresses and "địa chỉ: …" lines from the text before anything is stored. An order id and a SKU are kept. A name typed inside a message is not detected; the support notes tell agents never to repeat customer details.
 
 ### Model
 
 Phase 1 runs on `qwen3:8b`, like the test team. Vietnamese quality is unproven on it, so the phase ends with golden tasks in Vietnamese (a report, a title, a reply) and an eval. If the 8B model fails them, the CEO can switch individual agents to a `claude:` model in the config.
+
+### Implementation notes (S1)
+
+- Shop data: `apps/server/src/shop/` (CSV parser, importers, `ShopStore` over `DATA_DIR/shop.db`) and `npm run shop:import`. Tools, numbers and checks: `packages/gateway/src/shop/`. Sample data, marked as such: `apps/server/config/shop-sample/`.
+- The `shop` section of the company config holds fees, margins, other brands, promise phrases, the time zone, schedules and monitor thresholds. Shop tools need it, and a shop proposal tool must be tier 3, or boot fails.
+- Schedules and monitors (`apps/server/src/shop/scheduler.ts`) keep no state of their own. Each goal they open ends with a tag line (`[shop-schedule bao-cao-sang 2026-11-24]`, `[shop-alert ctr_drop SKU/shopee 2026-11-23]`), and a tag already in the event log is never opened again, so a crash between opening a goal and remembering it cannot open it twice. At most `maxOpen` alert goals are unfinished at once; the rest wait. Nothing opens while the kill switch is on, and data older than `maxDataAgeDays` raises no alerts.
+- The CSV parser refuses a row with more fields than the header (an unquoted comma in text) instead of cutting the text.
 
 ## Phases
 

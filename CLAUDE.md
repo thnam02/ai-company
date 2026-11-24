@@ -44,9 +44,12 @@ apps/server/          server (done): SQLite/Postgres event store, CEO HTTP API, 
   src/eval.ts         team-eval judge: pass/fail and failure category of one live run
   src/usage.ts        tokens and cost per agent from the log, priced by the CEO's `pricing` config
   src/office-files.ts the office's files (and vendored Three.js), served without the token
+  src/shop/           shop team (ADR 0006): CSV import, ShopStore (DATA_DIR/shop.db), shop config, schedules and monitors
   scripts/eval-team.ts runs the live test-team goal N times and writes docs/runs/<date>-eval-<model>.md
+  scripts/shop-import.ts `npm run shop:import`: CSV exports into shop.db; scripts/eval-shop.ts Vietnamese shop eval
   config/company.json tools, tiers, limits, agent roster, model options (CEO config)
   config/test-team.json the M3 test team (Ava, Kai, Zara, Rex on ollama:qwen3:8b)
+  config/shop-team.json the shop team (S1); config/shop-sample/ sample shop data
 packages/agents/      agent runtime (M3): models, role loops — talks to the company only via AgentPort
   src/model.ts        ModelProvider interface, "<provider>:<model>" refs
   src/providers/      OllamaProvider, ClaudeProvider (official SDK, only with a key), ScriptedProvider (tests)
@@ -68,6 +71,7 @@ packages/gateway/     tool gateway (M4): the only code that runs tools
   src/credentials.ts  Secret, CredentialStore (DATA_DIR/credentials.json, chmod 600), redaction
   src/workspace.ts    workspace sandbox (files.read/write, fake email.send)
   src/checks.ts       gate-3 automated checks (content, email) run before any reviewer (M5)
+  src/shop/           shop tools, numbers by code (profit, ROAS, floor price) and shop checks (ADR 0006)
 
 Planned (see roadmap): `apps/desktop` (Electron, M9).
 
@@ -77,6 +81,7 @@ Planned (see roadmap): `apps/desktop` (Electron, M9).
 - `npm run typecheck` — `tsc` strict type check
 - `CEO_TOKEN=<16+ chars> npm run server` — start the server on `127.0.0.1:4100`. No database server needed: the event log is SQLite at `DATA_DIR/company.db` (default `<repo>/data`, git-ignored). Set `DATABASE_URL` (and optionally `DB_SCHEMA`) to use Postgres instead. Agents start too (set `AGENTS=off` to skip them); they need Ollama at `OLLAMA_URL`, default `http://127.0.0.1:11434`; their files go to `WORKSPACE_DIR` (default `<repo>/workspace`). Set `ANTHROPIC_API_KEY` to allow `claude:` models. The 3D office is at `http://127.0.0.1:4100/` (sign in with the token).
 - `OLLAMA_URL=http://127.0.0.1:11434 node --test apps/server/test/live.test.ts` — the M3b acceptance test against a real model (`LIVE_MODEL`, default `qwen3:8b`; `RUN_REPORT=<file>` appends run reports; `LIVE_VERBOSE=1` prints agent logs). Skipped in `npm test` unless `OLLAMA_URL` is set; it takes tens of minutes.
+- `npm run shop:import -- <kind> <file>|<folder>` — import shop CSVs into `DATA_DIR/shop.db`. `npm run eval:shop [N]` — the shop team's Vietnamese golden goals on the sample data (needs Ollama).
 - `npm run eval [N]` — run the live test-team goal N times (default 10) on `LIVE_MODEL` (default `qwen3:8b`) at `OLLAMA_URL` and write a report to `docs/runs/`; per-run logs go to `data/eval/`. About 10 minutes per run on the reference Mac.
 
 ## Conventions
