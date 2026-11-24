@@ -80,7 +80,7 @@ export class Workspace {
     const bytes = Buffer.byteLength(content);
     if (bytes > MAX_WRITE_BYTES) throw new ToolInputError(`content is too large (${bytes} bytes, max ${MAX_WRITE_BYTES})`);
     const full = this.resolve(path);
-    if (this.isOutbox(full)) throw new ToolInputError('the outbox is written only by approved email.send actions');
+    if (this.isOutbox(full)) throw new ToolInputError('the outbox is written only by approved actions (email.send, shop proposals)');
     if (exists(full) && statSync(full).isDirectory()) throw new ToolInputError(`"${String(path)}" is a folder`);
     mkdirSync(dirname(full), { recursive: true });
     writeFileSync(full, content);
@@ -153,21 +153,30 @@ function sendToOutbox(ws: Workspace, input: unknown, key: string): string {
     if (typeof value !== 'string' || !value.trim() || /[\r\n]/.test(value)) throw new ToolInputError(`"${name}" must be one non-empty line`);
   }
   if (typeof body !== 'string') throw new ToolInputError('"body" must be a string');
-  const outbox = join(ws.root, OUTBOX);
-  mkdirSync(outbox, { recursive: true });
+  const r = writeOnce(ws, OUTBOX, key, '.eml', `To: ${String(to).trim()}\nSubject: ${String(subject).trim()}\nIdempotency-Key: ${key}\n\n${body}\n`);
+  return r.existed ? `already in the outbox as ${r.path}; not sent again` : `written to ${r.path} (no real email is sent in this version)`;
+}
+
+/**
+ * Writes a file named after an idempotency key under `folder`, at most once
+ * per key: a temp file is flushed, then hard-linked into place, so a crash
+ * never leaves half a file and a re-run of the same key never writes a
+ * second one. Only gateway executors call this (agents' files.write cannot
+ * reach the outbox).
+ */
+export function writeOnce(ws: Workspace, folder: string, key: string, ext: string, content: string): { path: string; existed: boolean } {
+  const dir = join(ws.root, folder);
+  mkdirSync(dir, { recursive: true });
   // Name from the key: readable part plus a hash, so different keys never collide.
   const hash = createHash('sha256').update(key).digest('hex').slice(0, 16);
-  const name = `${key.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 60)}-${hash}.eml`;
-  const final = join(outbox, name);
-  if (exists(final)) return `already in the outbox as outbox/${name}; not sent again`;
-
-  // Write a temp file, flush it, then hard-link it into place: the link is
-  // atomic and fails if the name exists, so a crash never leaves a half
-  // email, and a re-run of the same key can never write a second one.
-  const tmp = join(outbox, `.tmp-${hash}-${process.pid}-${Date.now()}`);
+  const name = `${key.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 60)}-${hash}${ext}`;
+  const final = join(dir, name);
+  const path = ws.relative(final);
+  if (exists(final)) return { path, existed: true };
+  const tmp = join(dir, `.tmp-${hash}-${process.pid}-${Date.now()}`);
   const fd = openSync(tmp, 'wx');
   try {
-    writeSync(fd, `To: ${String(to).trim()}\nSubject: ${String(subject).trim()}\nIdempotency-Key: ${key}\n\n${body}\n`);
+    writeSync(fd, content);
     fsyncSync(fd);
   } finally {
     closeSync(fd);
@@ -175,12 +184,12 @@ function sendToOutbox(ws: Workspace, input: unknown, key: string): string {
   try {
     linkSync(tmp, final);
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'EEXIST') return `already in the outbox as outbox/${name}; not sent again`;
+    if ((err as NodeJS.ErrnoException).code === 'EEXIST') return { path, existed: true };
     throw err;
   } finally {
     unlinkSync(tmp);
   }
-  return `written to outbox/${name} (no real email is sent in this version)`;
+  return { path, existed: false };
 }
 
 function field(input: unknown, name: string): unknown {
