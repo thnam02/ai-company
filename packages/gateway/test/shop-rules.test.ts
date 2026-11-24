@@ -81,10 +81,10 @@ describe('shop rules as code (S1)', () => {
 
     const out = byName(shopChecks({ tool: 'shop.propose_price', input: { sku: 'DCJZ2040', channel: 'shopee', price: 1_300_000, reason: 'r' } }, d));
     assert.equal(out['shop.price'].ok, true);
-    assert.equal(out['shop.price'].detail, 'at or above the floor price 1.109.000đ; OUTSIDE this week\'s band 1.400.000đ–1.600.000đ; a -13.3% change from 1.500.000đ, more than ±5% a day');
+    assert.equal(out['shop.price'].detail, 'at or above the floor price 1.109.000đ; OUTSIDE this week\'s band 1.400.000đ–1.600.000đ; the current price is 1.500.000đ, so this is a -13.3% change, more than ±5% a day; break-even ROAS at this price 6.28');
 
     const inside = byName(shopChecks({ tool: 'shop.propose_price', input: { sku: 'DCJZ2040', channel: 'shopee', price: 1_450_000, reason: 'r' } }, d));
-    assert.equal(inside['shop.price'].detail, "at or above the floor price 1.109.000đ; inside this week's band 1.400.000đ–1.600.000đ");
+    assert.equal(inside['shop.price'].detail, "at or above the floor price 1.109.000đ; inside this week's band 1.400.000đ–1.600.000đ; the current price is 1.500.000đ, so this is a -3.3% change; break-even ROAS at this price 4.45");
   });
 
   test('other tools are not shop proposals', () => {

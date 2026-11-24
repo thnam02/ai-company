@@ -10,9 +10,10 @@
  *
  * LIVE_MODEL (default qwen3:8b), EVAL_RUN_MINUTES per goal (default 20),
  * EVAL_ONLY=<id,id> to run some goals, EVAL_REPORT (default
- * docs/runs/<date>-eval-shop-<model>.md).
+ * docs/runs/<date>-eval-shop-<model>.md), EVAL_LOGS (default
+ * data/eval/shop-<stamp>): each goal's event log, workspace and events.json.
  */
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import Database from 'better-sqlite3';
 import { join } from 'node:path';
@@ -28,6 +29,7 @@ const MODEL = process.env.LIVE_MODEL || 'qwen3:8b';
 const RUNS = Number(process.argv[2] ?? process.env.EVAL_RUNS ?? 1);
 const GOAL_MS = Number(process.env.EVAL_RUN_MINUTES ?? 20) * 60_000;
 const TOKEN = 'eval-shop-token-0123456789';
+const LOG_DIR = process.env.EVAL_LOGS || join(ROOT, 'data', 'eval', `shop-${new Date().toISOString().replace(/[:.]/g, '-')}`);
 
 interface Golden {
   id: string;
@@ -87,6 +89,15 @@ function checksFailed(dbPath: string): number {
   const db = new Database(dbPath, { readonly: true });
   try {
     return (db.prepare(`SELECT count(*) AS n FROM events WHERE type = 'checks.failed'`).get() as { n: number }).n;
+  } finally {
+    db.close();
+  }
+}
+
+function events(dbPath: string): unknown[] {
+  const db = new Database(dbPath, { readonly: true });
+  try {
+    return (db.prepare('SELECT seq, type, task_id, agent_id, data FROM events ORDER BY seq').all() as { data: string | null }[]).map((e) => ({ ...e, data: e.data ? JSON.parse(e.data) : null }));
   } finally {
     db.close();
   }
@@ -169,6 +180,11 @@ async function oneGoal(run: number, g: Golden): Promise<Outcome> {
     await running.stop();
   }
   out.checksFailed = checksFailed(join(dataDir, 'company.db'));
+  // Keep what happened, for diagnosis: the events as JSON and the workspace.
+  const kept = join(LOG_DIR, `run${run}-${g.id}`);
+  mkdirSync(kept, { recursive: true });
+  writeFileSync(join(kept, 'events.json'), JSON.stringify(events(join(dataDir, 'company.db')), null, 1));
+  cpSync(join(dir, 'workspace'), join(kept, 'workspace'), { recursive: true });
   rmSync(dir, { recursive: true, force: true });
   return out;
 }
@@ -202,7 +218,7 @@ async function main() {
   const path = process.env.EVAL_REPORT || join(ROOT, 'docs', 'runs', `${new Date().toISOString().slice(0, 10)}-eval-shop-${MODEL.replace(/[^a-z0-9]+/gi, '-')}.md`);
   mkdirSync(join(path, '..'), { recursive: true });
   writeFileSync(path, report(outcomes, goals));
-  console.error(`[eval-shop] ${outcomes.filter((o) => o.passed).length}/${outcomes.length} passed; report: ${path}`);
+  console.error(`[eval-shop] ${outcomes.filter((o) => o.passed).length}/${outcomes.length} passed; report: ${path}; logs: ${LOG_DIR}`);
 }
 
 await main();

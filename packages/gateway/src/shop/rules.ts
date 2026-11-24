@@ -190,8 +190,10 @@ function priceCheck(price: number, product: Product, channel: Channel, data: Sho
   if (product.bandMin && product.bandMax) {
     notes.push(price < product.bandMin || price > product.bandMax ? `OUTSIDE this week's band ${fmt(product.bandMin)}–${fmt(product.bandMax)}` : `inside this week's band ${fmt(product.bandMin)}–${fmt(product.bandMax)}`);
   } else notes.push('no weekly band is set');
+  // The facts the reviewer checks the proposal's reason against.
   const change = product.price ? (price - product.price) / product.price : 0;
-  if (Math.abs(change) > data.settings.maxDailyPriceChange) notes.push(`a ${(change * 100).toFixed(1)}% change from ${fmt(product.price)}, more than ±${data.settings.maxDailyPriceChange * 100}% a day`);
+  notes.push(`the current price is ${fmt(product.price)}, so this is a ${(change * 100).toFixed(1)}% change${Math.abs(change) > data.settings.maxDailyPriceChange ? `, more than ±${data.settings.maxDailyPriceChange * 100}% a day` : ''}`);
+  notes.push(`break-even ROAS at this price ${unitEconomics(product, channel, data.settings, price).breakevenRoas ?? 'none: no profit before ads, do not run ads'}`);
   return pass('shop.price', notes.join('; '));
 }
 
