@@ -171,6 +171,23 @@ The two failed M5 live runs were planning and protocol failures, not truncation:
 - [x] Checked every control live on `qwen3:8b`: sign-in (a wrong token is refused), goal from the form, pause and resume an agent, the kill switch, retry, reassign and cancel of escalated tasks, reject with a note (the worker gets it as feedback), server restart and a reset log. Two gaps found and fixed: the office did not reconnect by itself after the server was down (it now retries until the server is back), and an escalated goal stayed in the inbox for ever (the CEO can now close it: `closeGoal`, `POST /goals/:id/close`). Approving an action was left to the CEO
 - [x] 22 new tests (287 in total without Postgres): core 91, agents 29, gateway 46, server 110 without Postgres, office 11
 
+## [ ] S1 · Shop team, phase 1: read and propose ([ADR 0006](decisions/0006-shop-team.md))
+
+A team that helps run a DongCheng power-tool store on Shopee and TikTok Shop. Nothing is written to the store: every change is a proposal in the CEO's inbox.
+
+- [ ] Shop data in `DATA_DIR/shop.db`: CSV importers for the KB (products, specs, compatibility, warranty, cost, floor price), daily metrics, competitors, reviews and chats; names, phones and addresses dropped at import
+- [ ] Computed numbers in code, with tests: real profit, real ROAS, break-even ROAS, target ROAS, floor price (the supplied formulas)
+- [ ] Tier-0 read tools: KB lookup, metrics, break-even, competitors, reviews, chat inbox
+- [ ] Tier-3 proposal tools (listing, price, content, reply, review reply) whose approved result is written to `outbox/shop/`
+- [ ] Shop checks before review: other brands, specs against the KB, promises, contact details, title length, floor price and band
+- [ ] Schedules and monitors in the CEO's config: the 8:00 report, the Monday review, threshold rules that open a goal (one per SKU and rule)
+- [ ] `shop-team.json`: coordinator, analyst, growth, content, support and a reviewer, with Vietnamese role notes from the supplied prompts
+- [ ] Vietnamese golden tasks and an eval on `qwen3:8b`
+
+## [ ] S2 · Shop team, phase 2: read-only connectors to Shopee, TikTok Shop and MISA
+
+## [ ] S3 · Shop team, phase 3: approved writes (listings, replies), price band rule, ads, KOC
+
 ## [ ] M7 · More departments
 
 - [ ] Marketing, Sales and Support role templates and tools (with tier tags)
