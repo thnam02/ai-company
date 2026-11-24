@@ -1,0 +1,4 @@
+sku,name,kind,specs,compatible,compatible_brands,warranty_months,in_box,cost,price,other_costs,band_min,band_max
+DEMO-KD20,Máy khoan pin DongCheng 20V (mẫu),máy,20V; 45Nm; đầu kẹp 13mm; 2 pin 2.0Ah,DEMO-PIN20,,6,"máy, 2 pin, sạc, hộp nhựa",800000,1500000,20000,1400000,1600000
+DEMO-MC100,Máy mài góc DongCheng 100mm (mẫu),máy,800W; đĩa 100mm; 11000 vòng/phút,,,6,"máy, tay cầm phụ, khóa đĩa",420000,690000,15000,650000,750000
+DEMO-PIN20,Pin 20V 2.0Ah DongCheng (mẫu),phụ kiện,20V; 2.0Ah,DEMO-KD20,,3,pin,200000,390000,8000,360000,420000

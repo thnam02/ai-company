@@ -2,12 +2,24 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseCsv } from '../src/shop/csv.ts';
 import { parseImport, scrubText } from '../src/shop/import.ts';
+import { ShopStore } from '../src/shop/store.ts';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const SCRIPT = fileURLToPath(new URL('../scripts/shop-import.ts', import.meta.url));
+const SAMPLE = fileURLToPath(new URL('../config/shop-sample', import.meta.url));
 
 describe('shop CSV import (S1)', () => {
   test('CSV: quotes, commas and newlines in fields, CRLF, BOM, semicolons', () => {
     assert.deepEqual(parseCsv('﻿a,b\r\n"x, ""y""","line1\nline2"\r\n'), [['a', 'b'], ['x, "y"', 'line1\nline2']]);
     assert.deepEqual(parseCsv('a;b\n1,5;2\n'), [['a', 'b'], ['1,5', '2']]);
     assert.throws(() => parseCsv('a\n"open'), /ends inside a quoted field/);
+    // An unquoted comma in text would cut the text: the file is refused instead.
+    const cut = parseImport('reviews', 'id,date,channel,rating,text\nR1,2026-11-23,shopee,2,Pin yếu, hết nhanh\n');
+    assert.deepEqual(cut, { ok: false, kind: 'reviews', problems: ['row 2 has 6 fields but the header has 5: put text with commas in double quotes'] });
   });
 
   test('products: Vietnamese money and lists are parsed; a bad row refuses the whole file', () => {
@@ -69,5 +81,29 @@ describe('shop CSV import (S1)', () => {
 
   test('scrubbing leaves specs and prices alone', () => {
     assert.equal(scrubText('Máy 20V 45Nm giá 1.500.000đ, mã DCJZ2040, đơn 2611230001'), 'Máy 20V 45Nm giá 1.500.000đ, mã DCJZ2040, đơn 2611230001');
+  });
+
+  test('the import command loads a folder; a bad file is refused and the command fails', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'shop-cli-'));
+    const cli = (...args: string[]) => spawnSync(process.execPath, [SCRIPT, ...args], { env: { ...process.env, DATA_DIR: dir }, encoding: 'utf8' });
+    try {
+      const all = cli(SAMPLE);
+      assert.equal(all.status, 0, all.stderr);
+      assert.match(all.stdout, /products: imported 3 row\(s\)[\s\S]*chats: imported 4 row\(s\)[\s\S]*latest metrics 2026-11-23/);
+      writeFileSync(join(dir, 'bad.csv'), 'sku,name,cost,price\nX,,1,2\n');
+      const bad = cli('products', join(dir, 'bad.csv'));
+      assert.equal(bad.status, 1);
+      assert.match(bad.stderr, /was NOT imported:\n  - row 2: name is required/);
+      assert.equal(cli('prices', 'x.csv').status, 2);
+      const store = ShopStore.open(join(dir, 'shop.db'));
+      try {
+        assert.equal(store.products().length, 3, 'the refused file changed nothing');
+        assert.equal(store.review('R-DEMO-1')?.text, 'Pin yếu, khoan được một lúc là hết. Gọi [SĐT] không ai nghe.');
+      } finally {
+        store.close();
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

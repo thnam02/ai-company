@@ -1,0 +1,5 @@
+conversation_id,time,channel,from,sku,order_id,text
+C-DEMO-1,2026-11-23 09:15,shopee,customer,DEMO-KD20,,Máy khoan này khoan được bê tông không shop?
+C-DEMO-2,2026-11-23 10:02,tiktok,customer,DEMO-PIN20,,Pin này lắp được máy Makita không ạ? Địa chỉ: 12 Lê Lợi Q1
+C-DEMO-3,2026-11-23 11:30,shopee,customer,DEMO-MC100,,Shop ơi đơn của mình bao giờ giao?
+C-DEMO-3,2026-11-23 11:40,shopee,shop,DEMO-MC100,,Dạ shop kiểm tra và báo lại ngay ạ

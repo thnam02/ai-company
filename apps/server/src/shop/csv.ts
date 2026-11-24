@@ -47,6 +47,9 @@ export function csvRecords(text: string): { header: string[]; records: Record<st
   const header = rows[0].map((h) => h.trim().toLowerCase());
   const dup = header.find((h, i) => header.indexOf(h) !== i);
   if (dup) throw new Error(`column "${dup}" appears twice`);
+  // More fields than columns is usually an unquoted comma in text: refuse it rather than cut the text.
+  const long = rows.findIndex((r, i) => i > 0 && r.length > header.length && r.slice(header.length).some((v) => v.trim()));
+  if (long > 0) throw new Error(`row ${long + 1} has ${rows[long].length} fields but the header has ${header.length}: put text with commas in double quotes`);
   const records = rows.slice(1).map((r) => Object.fromEntries(header.map((h, i) => [h, (r[i] ?? '').trim()])));
   return { header, records };
 }
