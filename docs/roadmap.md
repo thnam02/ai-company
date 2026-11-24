@@ -182,7 +182,7 @@ A team that helps run a DongCheng power-tool store on Shopee and TikTok Shop. No
 - [x] Shop checks before review: other brands, specs against the KB, promises, contact details, title length, floor price (the band and the daily step are shown to the CEO, not enforced)
 - [x] Schedules and monitors in the CEO's config: the 8:00 report, the Monday review, threshold rules that open a goal (one per SKU and rule)
 - [x] `shop-team.json`: coordinator, analyst, growth, content, support and a reviewer, with Vietnamese role notes from the supplied prompts
-- [ ] Vietnamese golden tasks and an eval on `qwen3:8b`
+- [x] Vietnamese golden tasks and an eval on `qwen3:8b` (`npm run eval:shop`). First run: 2 of 5 passed ([report](runs/2026-11-24-eval-shop-qwen3-8b.md)). The failures are workers listing files they never wrote, a plan whose final action was missing from requiredTools, and the reviewer rejecting titles 3 times. Tuning the role notes comes next.
 
 ## [ ] S2 · Shop team, phase 2: read-only connectors to Shopee, TikTok Shop and MISA
 
